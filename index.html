@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KTM Live OLED Map</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 440px; margin: 12px auto; padding: 0 12px; background: #111; color: #eee; }
+    input, button { width: 100%; padding: 10px; margin: 5px 0; box-sizing: border-box; font-size: 15px; border-radius: 6px; border: 1px solid #444; }
+    input { background: #222; color: #fff; }
+    button { background: #0070f3; color: #fff; border: none; font-weight: 600; }
+    button.sec { background: #333; }
+    .row { display: flex; gap: 8px; }
+    .row > * { flex: 1; }
+    canvas { width: 100%; height: auto; image-rendering: pixelated; border: 2px solid #0f0; background: #000; margin-top: 8px; }
+    #log { font-size: 12px; color: #aaa; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <h3 style="margin:6px 0">KTM Live Map → ESP32 OLED</h3>
+
+  <input id="espIp" placeholder="ESP32 IP (e.g. 172.20.10.5)">
+
+  <div class="row">
+    <div><small>Destination Lat</small><input id="tlat" value="27.6710"></div>
+    <div><small>Destination Lon</small><input id="tlon" value="85.3239"></div>
+  </div>
+
+  <div class="row">
+    <button onclick="startNav()">Start Live Map</button>
+    <button class="sec" onclick="openGoogleMaps()">Google Maps</button>
+  </div>
+
+  <canvas id="oledCanvas" width="128" height="64"></canvas>
+  <div id="log">Preview shows exact 128×64 pixels sent to your SH1106 OLED.</div>
+
+  <script>
+    const canvas = document.getElementById('oledCanvas');
+    const ctx = canvas.getContext('2d');
+    const logEl = document.getElementById('log');
+
+    let curLat = 27.7172, curLon = 85.3240; // fallback: Kathmandu
+    let zoom = 15;
+    let routeCoords = [];
+    let timer = null;
+    let watchId = null;
+
+    function openGoogleMaps() {
+      const tlat = document.getElementById('tlat').value.trim();
+      const tlon = document.getElementById('tlon').value.trim();
+      window.open(`https://www.google.com/maps/dir/?api=1&destination=${tlat},${tlon}&travelmode=driving`, '_blank');
+    }
+
+    // Lat/Lon <-> Web Mercator pixel math
+    function lonToX(lon, z) { return ((lon + 180) / 360) * Math.pow(2, z) * 256; }
+    function latToY(lat, z) {
+      const r = lat * Math.PI / 180;
+      return ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * Math.pow(2, z) * 256;
+    }
+
+    // Fetch real road route from OSRM (lon,lat order!)
+    async function fetchRoute() {
+      const tlat = parseFloat(document.getElementById('tlat').value);
+      const tlon = parseFloat(document.getElementById('tlon').value);
+      const url = `https://router.project-osrm.org/route/v1/driving/${curLon},${curLat};${tlon},${tlat}?overview=full&geometries=geojson`;
+      try {
+        const res = await fetch(url);
+        const data = await res.json();
+        if (data.routes && data.routes.length > 0) {
+          routeCoords = data.routes[0].geometry.coordinates; // [[lon,lat], ...]
+        }
+      } catch (e) {
+        logEl.textContent = 'Route fetch error: ' + e.message;
+      }
+    }
+
+    function loadImg(url) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = url;
+      });
+    }
+
+    async function renderAndPush() {
+      const ip = document.getElementById('espIp').value.trim();
+      const tlat = parseFloat(document.getElementById('tlat').value);
+      const tlon = parseFloat(document.getElementById('tlon').value);
+
+      // Center on current GPS position
+      const centerX = lonToX(curLon, zoom);
+      const centerY = latToY(curLat, zoom);
+      const topLeftX = centerX - 64;
+      const topLeftY = centerY - 32;
+
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, 128, 64);
+
+      // Draw OpenStreetMap tiles
+      const txMin = Math.floor(topLeftX / 256);
+      const txMax = Math.floor((topLeftX + 128) / 256);
+      const tyMin = Math.floor(topLeftY / 256);
+      const tyMax = Math.floor((topLeftY + 64) / 256);
+
+      const off = document.createElement('canvas');
+      off.width = 128; off.height = 64;
+      const octx = off.getContext('2d');
+      octx.fillStyle = '#fff';
+      octx.fillRect(0, 0, 128, 64);
+
+      for (let tx = txMin; tx <= txMax; tx++) {
+        for (let ty = tyMin; ty <= tyMax; ty++) {
+          const url = `https://tile.openstreetmap.org/${zoom}/${tx}/${ty}.png`;
+          try {
+            const img = await loadImg(url);
+            octx.drawImage(img, Math.round(tx * 256 - topLeftX), Math.round(ty * 256 - topLeftY));
+          } catch (_) {}
+        }
+      }
+
+      // Threshold OSM map to crisp 1-bit road outlines
+      const imgData = octx.getImageData(0, 0, 128, 64);
+      const d = imgData.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const lum = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
+        const on = lum < 210 ? 255 : 0; // roads/labels dark on OSM -> white on OLED
+        d[i] = d[i+1] = d[i+2] = on;
+        d[i+3] = 255;
+      }
+      ctx.putImageData(imgData, 0, 0);
+
+      // Draw OSRM route line (thick black halo + bright white line)
+      if (routeCoords.length > 1) {
+        ctx.lineJoin = 'round';
+        ctx.beginPath
