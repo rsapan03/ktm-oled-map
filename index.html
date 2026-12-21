@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Beeline OLED HUD</title>
+  <title>Beeline OLED HUD — Portrait</title>
   <style>
     :root {
       --bg: #0f1115;
@@ -20,10 +20,10 @@
       font-family: system-ui, -apple-system, sans-serif;
       background: var(--bg);
       color: var(--text);
-      padding: 16px;
+      padding: 14px;
     }
     .app {
-      max-width: 460px;
+      max-width: 440px;
       margin: 0 auto;
       display: grid;
       gap: 12px;
@@ -75,28 +75,42 @@
       background: var(--danger);
       color: #fff;
     }
-    .preview-wrap {
+    .portrait-stage {
       display: grid;
       place-items: center;
       background: #050608;
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px;
+      border-radius: 12px;
+      padding: 14px;
+      min-height: 320px;
+    }
+    .portrait-frame {
+      width: 100%;
+      max-width: 240px;
+      aspect-ratio: 3 / 4;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      border: 1px solid #2b3442;
+      border-radius: 8px;
+      background: #000;
     }
     canvas#hudCanvas {
-      width: 384px;
-      max-width: 100%;
-      height: auto;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
       image-rendering: pixelated;
-      border: 1px solid #222;
+    }
+    canvas#hudCanvas.rotated-preview {
+      transform: rotate(90deg) scale(1.35);
     }
     .meta {
       font-size: 12px;
       color: var(--muted);
-      display: flex;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      text-align: center;
     }
     .status {
       font-size: 13px;
@@ -104,10 +118,7 @@
       min-height: 18px;
       word-break: break-word;
     }
-    .device-list {
-      display: grid;
-      gap: 6px;
-    }
+    .device-list { display: grid; gap: 6px; }
     .device-item {
       display: flex;
       justify-content: space-between;
@@ -118,18 +129,16 @@
       background: #0d0f13;
       font-size: 13px;
     }
-    .device-item button {
-      flex: 0 0 auto;
-      padding: 6px 10px;
-      font-size: 12px;
-    }
+    .device-item button { flex: 0 0 auto; padding: 6px 10px; font-size: 12px; }
   </style>
 </head>
 <body>
   <main class="app">
     <section class="card">
-      <div class="preview-wrap">
-        <canvas id="hudCanvas" width="128" height="64"></canvas>
+      <div class="portrait-stage">
+        <div class="portrait-frame">
+          <canvas id="hudCanvas" width="128" height="64" class="rotated-preview"></canvas>
+        </div>
       </div>
       <div class="meta">
         <span id="headingReadout">Heading: --°</span>
@@ -168,6 +177,7 @@
 
       <div class="row">
         <button id="flipBtn" class="secondary" type="button">Flip 180°</button>
+        <button id="portraitToggleBtn" class="secondary" type="button">Portrait View: ON</button>
         <button id="testFrameBtn" class="secondary" type="button">Send Test Frame</button>
       </div>
 
@@ -193,6 +203,7 @@
     const toggleNavBtn = document.getElementById("toggleNavBtn");
     const zeroBtn = document.getElementById("zeroBtn");
     const flipBtn = document.getElementById("flipBtn");
+    const portraitToggleBtn = document.getElementById("portraitToggleBtn");
     const testFrameBtn = document.getElementById("testFrameBtn");
     const statusText = document.getElementById("statusText");
 
@@ -200,7 +211,6 @@
     const offsetReadout = document.getElementById("offsetReadout");
     const distReadout = document.getElementById("distReadout");
 
-    // Populate walkie-talkie channels CH 01 - CH 16
     for (let i = 1; i <= 16; i++) {
       const code = `CH-${String(i).padStart(2, "0")}`;
       const opt = document.createElement("option");
@@ -211,16 +221,14 @@
 
     const savedChannel = localStorage.getItem(CHANNEL_STORAGE_KEY);
     if (savedChannel) channelSelectEl.value = savedChannel;
-
     const savedHost = localStorage.getItem(HOST_STORAGE_KEY);
     if (savedHost) espBaseUrlEl.value = savedHost;
 
-    // Heading & mounting offset state
     let rawHeadingDeg = 0;
     let headingOffsetDeg = 0;
     let hasCompass = false;
+    let portraitPreview = true;
 
-    // Navigation state
     let isNavigating = false;
     let watchId = null;
     let pushTimer = null;
@@ -229,21 +237,10 @@
     let targetPos = null;
     let lastPushTime = 0;
 
-    function setStatus(msg) {
-      statusText.textContent = msg;
-    }
-
-    function getChannel() {
-      return channelSelectEl.value || "CH-01";
-    }
-
-    function getBaseUrl() {
-      return espBaseUrlEl.value.trim().replace(/\/+$/, "");
-    }
-
-    function normalizeDeg(deg) {
-      return ((deg % 360) + 360) % 360;
-    }
+    const setStatus = (msg) => { statusText.textContent = msg; };
+    const getChannel = () => channelSelectEl.value || "CH-01";
+    const getBaseUrl = () => espBaseUrlEl.value.trim().replace(/\/+$/, "");
+    const normalizeDeg = (deg) => ((deg % 360) + 360) % 360;
 
     function zeroHeadingOffset() {
       headingOffsetDeg = normalizeDeg(-rawHeadingDeg);
@@ -262,22 +259,18 @@
     function parseGoogleMapsUrl(rawUrl) {
       const str = (rawUrl || "").trim();
       if (!str) return null;
-
       const patterns = [
         /@(-?\d+\.\d+),(-?\d+\.\d+)/,
         /[?&](?:q|query|destination|daddr)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/,
         /\/dir\/[^/]*\/(-?\d+\.\d+),(-?\d+\.\d+)/,
         /(-?\d+\.\d+),\s*(-?\d+\.\d+)/
       ];
-
       for (const re of patterns) {
         const match = str.match(re);
         if (match) {
           const lat = Number(match[1]);
           const lon = Number(match[2]);
-          if (Number.isFinite(lat) && Number.isFinite(lon)) {
-            return { lat, lon };
-          }
+          if (Number.isFinite(lat) && Number.isFinite(lon)) return { lat, lon };
         }
       }
       return null;
@@ -288,24 +281,16 @@
       const toRad = (d) => (d * Math.PI) / 180;
       const dLat = toRad(b.lat - a.lat);
       const dLon = toRad(b.lon - a.lon);
-      const lat1 = toRad(a.lat);
-      const lat2 = toRad(b.lat);
-      const h =
-        Math.sin(dLat / 2) ** 2 +
-        Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+      const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLon / 2) ** 2;
       return 2 * R * Math.asin(Math.sqrt(h));
     }
 
     function bearingDeg(a, b) {
       const toRad = (d) => (d * Math.PI) / 180;
       const toDeg = (r) => (r * 180) / Math.PI;
-      const lat1 = toRad(a.lat);
-      const lat2 = toRad(b.lat);
       const dLon = toRad(b.lon - a.lon);
-      const y = Math.sin(dLon) * Math.cos(lat2);
-      const x =
-        Math.cos(lat1) * Math.sin(lat2) -
-        Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+      const y = Math.sin(dLon) * Math.cos(toRad(b.lat));
+      const x = Math.cos(toRad(a.lat)) * Math.sin(toRad(b.lat)) - Math.sin(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.cos(dLon);
       return normalizeDeg(toDeg(Math.atan2(y, x)));
     }
 
@@ -314,14 +299,12 @@
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(rad);
-
       ctx.beginPath();
       ctx.moveTo(0, -size);
       ctx.lineTo(size * 0.72, size * 0.78);
       ctx.lineTo(0, size * 0.34);
       ctx.lineTo(-size * 0.72, size * 0.78);
       ctx.closePath();
-
       ctx.fillStyle = "#FFFFFF";
       ctx.fill();
       ctx.restore();
@@ -330,7 +313,6 @@
     function renderHud() {
       ctx.fillStyle = "#000000";
       ctx.fillRect(0, 0, OLED_W, OLED_H);
-
       ctx.strokeStyle = "#FFFFFF";
       ctx.lineWidth = 1;
       ctx.strokeRect(0.5, 0.5, OLED_W - 1, OLED_H - 1);
@@ -347,23 +329,19 @@
 
         const ringR = 22;
         const rad = ((arrowAngle - 90) * Math.PI) / 180;
-        const tipX = 36 + Math.cos(rad) * ringR;
-        const tipY = 32 + Math.sin(rad) * ringR;
         ctx.beginPath();
         ctx.moveTo(36, 32);
-        ctx.lineTo(tipX, tipY);
+        ctx.lineTo(36 + Math.cos(rad) * ringR, 32 + Math.sin(rad) * ringR);
         ctx.stroke();
       }
 
       drawPointerHead(36, 32, arrowAngle, 12);
-
       ctx.fillStyle = "#FFFFFF";
       ctx.font = "bold 12px monospace";
       ctx.fillText(distText, 72, 22);
       ctx.font = "11px monospace";
       ctx.fillText(`HDG ${Math.round(effectiveHeading)}°`, 72, 39);
       ctx.fillText(`${getChannel()} ${isNavigating ? "LIVE" : "IDLE"}`, 72, 55);
-
       distReadout.textContent = `Dist: ${distText}`;
     }
 
@@ -376,13 +354,11 @@
       const img = ctx.getImageData(0, 0, OLED_W, OLED_H).data;
       const pages = OLED_H / 8;
       const out = new Uint8Array(OLED_W * pages);
-
       for (let page = 0; page < pages; page++) {
         for (let x = 0; x < OLED_W; x++) {
           let byte = 0;
           for (let bit = 0; bit < 8; bit++) {
-            const y = page * 8 + bit;
-            const idx = (y * OLED_W + x) * 4;
+            const idx = ((page * 8 + bit) * OLED_W + x) * 4;
             const lum = 0.299 * img[idx] + 0.587 * img[idx + 1] + 0.114 * img[idx + 2];
             if (lum >= 128) byte |= (1 << bit);
           }
@@ -396,26 +372,13 @@
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
-        const ch = encodeURIComponent(getChannel());
-        const res = await fetch(`${base}/status?ch=${ch}`, {
-          cache: "no-store",
-          signal: ctrl.signal
-        });
+        const res = await fetch(`${base}/status?ch=${encodeURIComponent(getChannel())}`, { cache: "no-store", signal: ctrl.signal });
         if (!res.ok) return null;
         const data = await res.json().catch(() => ({}));
-        return {
-          base,
-          name: data.device || data.name || "ESP32-HUD",
-          channel: data.channel || getChannel()
-        };
+        return { base, name: data.device || data.name || "ESP32-HUD", channel: data.channel || getChannel() };
       } catch (_) {
-        // Fallback probe for hosts without JSON /status
         try {
-          await fetch(`${base}/status`, {
-            mode: "no-cors",
-            cache: "no-store",
-            signal: ctrl.signal
-          });
+          await fetch(`${base}/status`, { mode: "no-cors", cache: "no-store", signal: ctrl.signal });
           return { base, name: "ESP32 (unverified)", channel: getChannel() };
         } catch (__) {
           return null;
@@ -450,37 +413,21 @@
     }
 
     async function searchDevices() {
-      if (location.protocol === "https:") {
-        setStatus("Note: HTTPS GitHub Pages may block http:// ESP32 calls (mixed content).");
-      } else {
-        setStatus("Searching for ESP32 devices...");
-      }
-
+      setStatus("Searching for ESP32 devices...");
       const candidates = new Set(["http://esp32.local"]);
       const current = getBaseUrl();
       if (current) candidates.add(current);
-
       const ipMatch = current.match(/(\d{1,3}(?:\.\d{1,3}){2})\.(\d{1,3})/);
       if (ipMatch) {
-        const prefix = ipMatch[1];
-        for (let last = 1; last <= 254; last++) {
-          candidates.add(`http://${prefix}.${last}`);
-        }
+        for (let last = 1; last <= 254; last++) candidates.add(`http://${ipMatch[1]}.${last}`);
       }
-
       const list = Array.from(candidates);
       const found = [];
-      const batchSize = 24;
-
-      for (let i = 0; i < list.length; i += batchSize) {
-        const slice = list.slice(i, i + batchSize);
-        const results = await Promise.all(slice.map((u) => probeHost(u, 650)));
-        for (const r of results) {
-          if (r) found.push(r);
-        }
+      for (let i = 0; i < list.length; i += 24) {
+        const results = await Promise.all(list.slice(i, i + 24).map((u) => probeHost(u, 650)));
+        for (const r of results) if (r) found.push(r);
         if (found.length && i >= 24) break;
       }
-
       renderDeviceCandidates(found);
       setStatus(found.length ? `Found ${found.length} device(s).` : "Search complete: no ESP32 found.");
     }
@@ -488,47 +435,31 @@
     async function pushFrameToEsp32() {
       const base = getBaseUrl();
       if (!base) return;
-
       const ch = getChannel();
-      const buf = packSh1106Buffer();
       try {
         const res = await fetch(`${base}/frame?ch=${encodeURIComponent(ch)}`, {
           method: "POST",
-          headers: {
-            "Content-Type": "application/octet-stream",
-            "X-Hud-Channel": ch
-          },
-          body: buf
+          headers: { "Content-Type": "application/octet-stream", "X-Hud-Channel": ch },
+          body: packSh1106Buffer()
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         lastPushTime = Date.now();
       } catch (err) {
-        if (isNavigating) {
-          setStatus(`Frame push failed (${base}/frame, ${ch}): ${err.message}`);
-        }
+        if (isNavigating) setStatus(`Frame push failed (${base}/frame, ${ch}): ${err.message}`);
       }
     }
 
     async function requestCompassPermission() {
-      if (
-        typeof DeviceOrientationEvent !== "undefined" &&
-        typeof DeviceOrientationEvent.requestPermission === "function"
-      ) {
+      if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
         const state = await DeviceOrientationEvent.requestPermission();
-        if (state !== "granted") {
-          throw new Error("Compass permission denied");
-        }
+        if (state !== "granted") throw new Error("Compass permission denied");
       }
     }
 
     function handleOrientation(event) {
       let heading = null;
-      if (typeof event.webkitCompassHeading === "number" && Number.isFinite(event.webkitCompassHeading)) {
-        heading = event.webkitCompassHeading;
-      } else if (typeof event.alpha === "number" && Number.isFinite(event.alpha)) {
-        heading = (360 - event.alpha) % 360;
-      }
-
+      if (typeof event.webkitCompassHeading === "number" && Number.isFinite(event.webkitCompassHeading)) heading = event.webkitCompassHeading;
+      else if (typeof event.alpha === "number" && Number.isFinite(event.alpha)) heading = (360 - event.alpha) % 360;
       if (heading !== null) {
         rawHeadingDeg = normalizeDeg(heading);
         hasCompass = true;
@@ -540,22 +471,11 @@
     function connectKnobEvents() {
       const base = getBaseUrl();
       if (!base || typeof EventSource === "undefined") return;
-      disconnectKnobEvents();
-
+      if (eventSource) { eventSource.close(); eventSource = null; }
       try {
-        const ch = encodeURIComponent(getChannel());
-        eventSource = new EventSource(`${base}/events?ch=${ch}`);
-        eventSource.addEventListener("knob_click", () => {
-          zeroHeadingOffset();
-        });
+        eventSource = new EventSource(`${base}/events?ch=${encodeURIComponent(getChannel())}`);
+        eventSource.addEventListener("knob_click", zeroHeadingOffset);
       } catch (_) {}
-    }
-
-    function disconnectKnobEvents() {
-      if (eventSource) {
-        eventSource.close();
-        eventSource = null;
-      }
     }
 
     function setNavButtonState(active) {
@@ -566,27 +486,14 @@
 
     async function startLiveNav() {
       const parsed = parseGoogleMapsUrl(gmapsUrlEl.value);
-      if (!parsed) {
-        setStatus("Paste a valid Google Maps URL with coordinates first.");
-        return;
-      }
-
-      try {
-        await requestCompassPermission();
-      } catch (err) {
-        setStatus(`Compass warning: ${err.message}. Continuing with GPS.`);
-      }
-
-      if (!("geolocation" in navigator)) {
-        setStatus("Geolocation is not supported in this browser.");
-        return;
-      }
+      if (!parsed) return setStatus("Paste a valid Google Maps URL with coordinates first.");
+      try { await requestCompassPermission(); } catch (err) { setStatus(`Compass warning: ${err.message}. Continuing with GPS.`); }
+      if (!("geolocation" in navigator)) return setStatus("Geolocation is not supported in this browser.");
 
       targetPos = parsed;
       localStorage.setItem(HOST_STORAGE_KEY, getBaseUrl());
       setNavButtonState(true);
       connectKnobEvents();
-
       window.addEventListener("deviceorientation", handleOrientation, true);
 
       watchId = navigator.geolocation.watchPosition(
@@ -602,26 +509,16 @@
         { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
       );
 
-      pushTimer = setInterval(() => {
-        renderHud();
-        pushFrameToEsp32();
-      }, FRAME_INTERVAL_MS);
-
+      pushTimer = setInterval(() => { renderHud(); pushFrameToEsp32(); }, FRAME_INTERVAL_MS);
       renderHud();
       pushFrameToEsp32();
       setStatus(`Live nav started on ${getChannel()} → ${targetPos.lat.toFixed(5)}, ${targetPos.lon.toFixed(5)}`);
     }
 
     function stopLiveNav() {
-      if (watchId !== null) {
-        navigator.geolocation.clearWatch(watchId);
-        watchId = null;
-      }
-      if (pushTimer !== null) {
-        clearInterval(pushTimer);
-        pushTimer = null;
-      }
-      disconnectKnobEvents();
+      if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+      if (pushTimer !== null) { clearInterval(pushTimer); pushTimer = null; }
+      if (eventSource) { eventSource.close(); eventSource = null; }
       window.removeEventListener("deviceorientation", handleOrientation, true);
       setNavButtonState(false);
       renderHud();
@@ -629,34 +526,28 @@
       setStatus("Live nav stopped.");
     }
 
-    searchDeviceBtn.addEventListener("click", searchDevices);
+    portraitToggleBtn.addEventListener("click", () => {
+      portraitPreview = !portraitPreview;
+      canvas.classList.toggle("rotated-preview", portraitPreview);
+      portraitToggleBtn.textContent = `Portrait View: ${portraitPreview ? "ON" : "OFF"}`;
+    });
 
+    searchDeviceBtn.addEventListener("click", searchDevices);
     channelSelectEl.addEventListener("change", () => {
       localStorage.setItem(CHANNEL_STORAGE_KEY, getChannel());
       renderHud();
       if (isNavigating || eventSource) connectKnobEvents();
       setStatus(`Switched to ${getChannel()}.`);
     });
-
-    espBaseUrlEl.addEventListener("change", () => {
-      localStorage.setItem(HOST_STORAGE_KEY, getBaseUrl());
-    });
-
-    toggleNavBtn.addEventListener("click", () => {
-      if (isNavigating) stopLiveNav();
-      else startLiveNav();
-    });
-
+    espBaseUrlEl.addEventListener("change", () => localStorage.setItem(HOST_STORAGE_KEY, getBaseUrl()));
+    toggleNavBtn.addEventListener("click", () => (isNavigating ? stopLiveNav() : startLiveNav()));
     zeroBtn.addEventListener("click", zeroHeadingOffset);
     flipBtn.addEventListener("click", flipHeading180);
     testFrameBtn.addEventListener("click", async () => {
       renderHud();
       await pushFrameToEsp32();
-      if (Date.now() - lastPushTime < 1000) {
-        setStatus(`Test frame sent on ${getChannel()}.`);
-      }
+      if (Date.now() - lastPushTime < 1000) setStatus(`Test frame sent on ${getChannel()}.`);
     });
-
     gmapsUrlEl.addEventListener("input", () => {
       const parsed = parseGoogleMapsUrl(gmapsUrlEl.value);
       if (parsed) {
