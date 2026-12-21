@@ -120,6 +120,18 @@
     </section>
 
     <section class="card">
+      <div class="row">
+        <label style="flex:1;">
+          Wi-Fi SSID (BLE)
+          <input id="wifiSsid" type="text" placeholder="Home Wi-Fi name" />
+        </label>
+        <label style="flex:1;">
+          Password (BLE)
+          <input id="wifiPass" type="password" placeholder="Password" />
+        </label>
+      </div>
+      <button id="bleBtn" class="secondary" type="button">Provision Wi-Fi (BLE)</button>
+
       <label>
         ESP32 mDNS / IP
         <input id="espUrl" type="url" value="http://esp32.local" />
@@ -134,6 +146,7 @@
         </div>
       </div>
       <div id="deviceList" class="devices"></div>
+
       <label>
         Google Maps Link
         <input id="gmapsUrl" type="url" placeholder="Paste URL with @lat,lon or ?q=lat,lon" />
@@ -153,9 +166,16 @@
   <script>
     const W = 64, H = 128, MIN_STEP_M = 5;
     const VIEWS = ["NAV", "LEAN", "TIMER", "ROUTE"];
+    const BLE_SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+    const BLE_RX_UUID      = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+    const BLE_TX_UUID      = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+
     const canvas = document.getElementById("hudCanvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
+    const wifiSsidEl = document.getElementById("wifiSsid");
+    const wifiPassEl = document.getElementById("wifiPass");
+    const bleBtn = document.getElementById("bleBtn");
     const espUrlEl = document.getElementById("espUrl");
     const channelEl = document.getElementById("channelSelect");
     const searchBtn = document.getElementById("searchBtn");
@@ -175,6 +195,7 @@
     }
     channelEl.value = localStorage.getItem("hud_ch") || "CH-01";
     espUrlEl.value = localStorage.getItem("hud_host") || "http://esp32.local";
+    wifiSsidEl.value = localStorage.getItem("hud_wifi_ssid") || "";
 
     let viewIdx = 0, rawHdg = 0, hdgOffset = 0, leanDeg = 0;
     let running = false, watchId = null, timerId = null, sse = null;
@@ -233,7 +254,6 @@
       ctx.fillStyle = "#000000";
       ctx.fillRect(0, 0, W, H);
 
-      // Top SCOUT turn header (portrait)
       ctx.strokeStyle = "#38BDF8";
       ctx.strokeRect(0.5, 0.5, W - 1, 24);
       drawTurnArrow(13, 13, relTurn, 8);
@@ -243,7 +263,6 @@
 
       const view = VIEWS[viewIdx];
       if (view === "NAV") {
-        // Rotating portrait map body
         ctx.save();
         ctx.beginPath();
         ctx.rect(1, 26, W - 2, 78);
@@ -297,7 +316,6 @@
         ctx.fillText(`REL ${relTurn >= 0 ? "+" : ""}${Math.round(relTurn)}°`, 6, 84);
       }
 
-      // Bottom SCOUT status strip
       ctx.fillStyle = "#38BDF8";
       ctx.fillRect(0, 106, W, 22);
       ctx.fillStyle = "#000814";
@@ -311,7 +329,6 @@
       document.getElementById("leanReadout").textContent = `LEAN: ${Math.round(leanDeg)}°`;
     }
 
-    // Packs 64x128 portrait canvas into 1024 bytes (1-bit blue OLED)
     function packPortraitBuffer() {
       const img = ctx.getImageData(0, 0, W, H).data;
       const out = new Uint8Array((W * H) / 8);
@@ -341,6 +358,46 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
       } catch (e) {
         if (running) setStatus(`Push error (${ch}): ${e.message}`);
+      }
+    }
+
+    async function provisionWifiOverBle() {
+      if (!navigator.bluetooth) {
+        setStatus("Web Bluetooth unavailable here (use Chrome/Android or enter ESP IP).");
+        return;
+      }
+      const ssid = wifiSsidEl.value.trim();
+      const pass = wifiPassEl.value;
+      if (!ssid) return setStatus("Enter Wi-Fi SSID first.");
+      localStorage.setItem("hud_wifi_ssid", ssid);
+
+      try {
+        setStatus("Scanning for SCOUT-HUD-BLE...");
+        const device = await navigator.bluetooth.requestDevice({
+          filters: [{ name: "SCOUT-HUD-BLE" }],
+          optionalServices: [BLE_SERVICE_UUID]
+        });
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(BLE_SERVICE_UUID);
+        const rxChar = await service.getCharacteristic(BLE_RX_UUID);
+        const txChar = await service.getCharacteristic(BLE_TX_UUID);
+
+        await txChar.startNotifications();
+        txChar.addEventListener("characteristicvaluechanged", (ev) => {
+          const msg = new TextDecoder().decode(ev.target.value).trim();
+          setStatus(`BLE: ${msg}`);
+          if (msg.startsWith("IP:")) {
+            const ip = msg.slice(3).trim();
+            espUrlEl.value = `http://${ip}`;
+            localStorage.setItem("hud_host", espUrlEl.value);
+            connectSse();
+          }
+        });
+
+        await rxChar.writeValue(new TextEncoder().encode(`${ssid}|${pass}|${getCh()}`));
+        setStatus("Sent Wi-Fi credentials over BLE. Waiting for IP...");
+      } catch (err) {
+        setStatus(`BLE error: ${err.message}`);
       }
     }
 
@@ -464,6 +521,7 @@
       setStatus("Map stopped.");
     }
 
+    bleBtn.onclick = provisionWifiOverBle;
     searchBtn.onclick = searchDevices;
     channelEl.onchange = () => { localStorage.setItem("hud_ch", getCh()); connectSse(); renderHud(); };
     espUrlEl.onchange = () => localStorage.setItem("hud_host", getHost());
