@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>CYBER-HUD // OLED NAV</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>CYBER//HUD Portrait</title>
   <style>
     :root {
       --bg: #05060a;
@@ -12,95 +12,76 @@
       --magenta: #ff2a85;
       --yellow: #fcee0a;
       --text: #e6f7ff;
-      --muted: #6c8499;
+      --muted: #7690a6;
       --border: #1b2838;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: "Courier New", Courier, monospace;
-      background:
-        radial-gradient(circle at 50% 0%, rgba(0,245,255,0.08), transparent 55%),
-        repeating-linear-gradient(0deg, rgba(255,255,255,0.015) 0 1px, transparent 1px 3px),
-        var(--bg);
+      background: var(--bg);
       color: var(--text);
-      padding: 14px;
+      padding: 12px;
     }
-    .app {
-      max-width: 460px;
+    .portrait-shell {
+      width: 100%;
+      max-width: 420px;
       margin: 0 auto;
-      display: grid;
-      gap: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
     }
-    .header {
+    .top-bar {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      border-bottom: 1px solid var(--cyan);
       padding-bottom: 6px;
-      letter-spacing: 1px;
+      border-bottom: 1px solid var(--cyan);
     }
-    .header h1 {
+    .top-bar h1 {
       margin: 0;
-      font-size: 16px;
+      font-size: 15px;
       color: var(--cyan);
-      text-shadow: 0 0 8px rgba(0,245,255,0.6);
     }
     .badge {
       font-size: 11px;
       padding: 2px 8px;
       border: 1px solid var(--magenta);
       color: var(--magenta);
-      text-transform: uppercase;
     }
-    .badge.connected {
+    .badge.ok {
       border-color: var(--cyan);
       color: var(--cyan);
-      box-shadow: 0 0 8px rgba(0,245,255,0.35);
     }
-    .card {
+    .panel {
       background: var(--panel);
       border: 1px solid var(--border);
-      box-shadow: inset 0 0 0 1px rgba(0,245,255,0.06);
       padding: 12px;
-      display: grid;
+      display: flex;
+      flex-direction: column;
       gap: 10px;
-      clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
     }
-    .preview-wrap {
-      display: grid;
-      place-items: center;
+    .oled-box {
       background: #020305;
       border: 1px solid var(--cyan);
-      padding: 10px;
-      box-shadow: 0 0 14px rgba(0,245,255,0.18);
+      padding: 8px;
+      display: flex;
+      justify-content: center;
     }
     canvas#hudCanvas {
-      width: 384px;
-      max-width: 100%;
+      width: 100%;
+      max-width: 360px;
       height: auto;
       image-rendering: pixelated;
-      border: 1px solid #162430;
     }
-    .telemetry {
-      display: flex;
-      justify-content: space-between;
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
       font-size: 11px;
       color: var(--muted);
-      flex-wrap: wrap;
-      gap: 6px;
     }
-    .telemetry span b {
-      color: var(--text);
-    }
-    label {
-      font-size: 11px;
-      color: var(--cyan);
-      letter-spacing: 0.6px;
-      display: grid;
-      gap: 4px;
-      text-transform: uppercase;
-    }
+    .stats b { color: var(--text); }
     input {
       width: 100%;
       padding: 10px;
@@ -109,617 +90,317 @@
       color: var(--text);
       font-family: inherit;
       font-size: 13px;
-      outline: none;
     }
-    input:focus {
-      border-color: var(--cyan);
-      box-shadow: 0 0 8px rgba(0,245,255,0.25);
-    }
-    .row {
-      display: flex;
+    .stack-btns {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
       gap: 8px;
     }
     button {
-      flex: 1;
-      padding: 11px 10px;
+      width: 100%;
+      padding: 12px 10px;
       border: 1px solid var(--cyan);
-      background: rgba(0,245,255,0.12);
+      background: rgba(0, 245, 255, 0.12);
       color: var(--cyan);
       font-family: inherit;
       font-weight: 700;
-      font-size: 13px;
-      letter-spacing: 0.8px;
+      font-size: 12px;
       text-transform: uppercase;
       cursor: pointer;
     }
-    button:active {
-      background: var(--cyan);
-      color: #020305;
-    }
-    button.primary-stop {
+    button.stop {
       border-color: var(--magenta);
-      background: rgba(255,42,133,0.18);
+      background: rgba(255, 42, 133, 0.18);
       color: var(--magenta);
-      box-shadow: 0 0 10px rgba(255,42,133,0.3);
     }
-    button.alt {
+    button.mode {
       border-color: var(--yellow);
-      background: rgba(252,238,10,0.08);
+      background: rgba(252, 238, 10, 0.1);
       color: var(--yellow);
     }
-    button.dim {
-      border-color: var(--border);
-      background: #080b12;
-      color: var(--text);
+    .fallback-row {
+      display: none;
+      gap: 8px;
+    }
+    .fallback-row.show {
+      display: flex;
     }
     .status {
       font-size: 11px;
       color: var(--muted);
       min-height: 16px;
+      word-break: break-word;
     }
   </style>
 </head>
 <body>
-  <main class="app">
-    <div class="header">
-      <h1>CYBER//HUD 128×64</h1>
-      <span id="espBadge" class="badge">ESP OFFLINE</span>
+  <main class="portrait-shell">
+    <div class="top-bar">
+      <h1>CYBER//HUD</h1>
+      <span id="espBadge" class="badge">OFFLINE</span>
     </div>
 
-    <section class="card">
-      <div class="preview-wrap">
+    <section class="panel">
+      <div class="oled-box">
         <canvas id="hudCanvas" width="128" height="64"></canvas>
       </div>
-      <div class="telemetry">
-        <span>MODE: <b id="modeReadout">NAV</b></span>
-        <span>HDG: <b id="hdgReadout">0°</b></span>
-        <span>LEAN: <b id="leanReadout">0°</b></span>
-        <span>SW: <b id="swReadout">00:00</b></span>
+      <div class="stats">
+        <div>MODE: <b id="modeVal">NAV</b></div>
+        <div>HDG: <b id="hdgVal">0° N</b></div>
+        <div>LEAN: <b id="leanVal">0°</b></div>
+        <div>SW: <b id="swVal">00:00</b></div>
       </div>
     </section>
 
-    <section class="card">
-      <div class="row">
-        <button id="connectEspBtn" type="button">Connect ESP32</button>
-        <button id="modeBtn" class="alt" type="button">Switch Mode (2×)</button>
+    <section class="panel">
+      <button id="connectBtn" type="button">Connect ESP32</button>
+
+      <div id="fallbackRow" class="fallback-row">
+        <input id="fallbackIp" type="text" placeholder="Fallback IP (e.g. 192.168.1.45)" />
+        <button id="useIpBtn" type="button" style="max-width:110px;">Use IP</button>
       </div>
 
-      <label>
-        Google Maps Destination Link
-        <input id="gmapsUrl" type="url" placeholder="Paste Google Maps link (@lat,lon or ?q=lat,lon)" />
-      </label>
+      <input id="gmapsUrl" type="url" placeholder="Paste Google Maps URL (@lat,lon or ?q=lat,lon)" />
 
-      <div class="row">
+      <div class="stack-btns">
         <button id="toggleMapBtn" type="button">Start Map</button>
-        <button id="zeroBtn" class="dim" type="button">Zero Front (1×)</button>
+        <button id="modeBtn" class="mode" type="button">Mode (2×)</button>
       </div>
+      <button id="zeroBtn" type="button">Zero Front (1×)</button>
 
-      <div id="statusText" class="status">SYSTEM READY // WAITING FOR ESP32 LINK</div>
+      <div id="statusText" class="status">Ready. Tap Connect ESP32.</div>
     </section>
   </main>
 
   <script>
-    const OLED_W = 128;
-    const OLED_H = 64;
-    const ESP_BASE_URL = "http://esp32.local"; // mDNS default
-    const MIN_GPS_MOVE_METERS = 5;
-    const FRAME_INTERVAL_MS = 200;
+    const OLED_W = 128, OLED_H = 64;
+    const STORAGE_KEY = "cyber_hud_esp_base";
+    const MDNS_BASE = "http://esp32.local";
 
     const canvas = document.getElementById("hudCanvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-
     const espBadge = document.getElementById("espBadge");
-    const connectEspBtn = document.getElementById("connectEspBtn");
-    const modeBtn = document.getElementById("modeBtn");
-    const toggleMapBtn = document.getElementById("toggleMapBtn");
-    const zeroBtn = document.getElementById("zeroBtn");
+    const connectBtn = document.getElementById("connectBtn");
+    const fallbackRow = document.getElementById("fallbackRow");
+    const fallbackIp = document.getElementById("fallbackIp");
+    const useIpBtn = document.getElementById("useIpBtn");
     const gmapsUrlEl = document.getElementById("gmapsUrl");
+    const toggleMapBtn = document.getElementById("toggleMapBtn");
+    const modeBtn = document.getElementById("modeBtn");
+    const zeroBtn = document.getElementById("zeroBtn");
     const statusText = document.getElementById("statusText");
 
-    const modeReadout = document.getElementById("modeReadout");
-    const hdgReadout = document.getElementById("hdgReadout");
-    const leanReadout = document.getElementById("leanReadout");
-    const swReadout = document.getElementById("swReadout");
-
-    // Modes: 0 = NAV (full rotating map), 1 = TRACK (turn-by-turn + lean + stopwatch)
-    const MODES = ["NAV", "TRACK"];
-    let modeIndex = 0;
-
-    // Sensors & offsets
-    let rawHeadingDeg = 0;
-    let headingOffsetDeg = 0;
-    let leanAngleDeg = 0;
-    let hasCompass = false;
-
-    // Track mode auto-stopwatch
-    let stopwatchMs = 0;
-    let stopwatchRunning = false;
-    let lastTickMs = Date.now();
-    let lastMoveMs = 0;
-
-    // Nav & GPS
-    let isRunning = false;
-    let espConnected = false;
-    let watchId = null;
-    let pushTimer = null;
+    let activeEspBase = localStorage.getItem(STORAGE_KEY) || MDNS_BASE;
     let eventSource = null;
-    let currentPos = null;
-    let lastAcceptedPos = null;
-    let targetPos = null;
+    let espOnline = false;
 
-    function setStatus(msg) {
-      statusText.textContent = msg;
+    const MODES = ["NAV", "TRACK"];
+    let modeIdx = 0;
+    let rawHeading = 0, headingOffset = 0, leanDeg = 0;
+    let stopwatchMs = 0, swRunning = false, lastTick = Date.now(), lastMove = 0;
+    let isRunning = false, watchId = null, pushTimer = null;
+    let currentPos = null, lastAcceptedPos = null, targetPos = null;
+
+    const setStatus = (m) => { statusText.textContent = m; };
+    const normDeg = (d) => ((d % 360) + 360) % 360;
+    const signedDeg = (d) => { const n = normDeg(d); return n > 180 ? n - 360 : n; };
+    const cardDir = (d) => ["N","NE","E","SE","S","SW","W","NW"][Math.round(normDeg(d)/45)%8];
+    const fmtSw = (ms) => {
+      const s = Math.floor(ms / 1000);
+      return `${String(Math.floor(s/60)).padStart(2,"0")}:${String(s%60).padStart(2,"0")}`;
+    };
+
+    function normalizeBase(input) {
+      const trimmed = (input || "").trim().replace(/\/+$/, "");
+      if (!trimmed) return "";
+      return /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
     }
 
-    function normalizeDeg(deg) {
-      return ((deg % 360) + 360) % 360;
+    async function probeEsp(baseUrl, timeoutMs = 1800) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        // mode: "no-cors" lets us detect reachable HTTP host even before CORS is tuned
+        await fetch(`${baseUrl}/status`, { mode: "no-cors", cache: "no-store", signal: ctrl.signal });
+        return true;
+      } catch (_) {
+        return false;
+      } finally {
+        clearTimeout(timer);
+      }
     }
 
-    function signedAngleDeg(deg) {
-      let a = normalizeDeg(deg);
-      if (a > 180) a -= 360;
-      return a;
+    function openSse(baseUrl) {
+      if (eventSource) { eventSource.close(); eventSource = null; }
+      if (typeof EventSource === "undefined") return;
+      try {
+        eventSource = new EventSource(`${baseUrl}/events`);
+        eventSource.addEventListener("knob_single", () => {
+          headingOffset = normDeg(-rawHeading);
+          renderHud();
+        });
+        eventSource.addEventListener("knob_double", () => {
+          modeIdx = (modeIdx + 1) % MODES.length;
+          renderHud();
+        });
+        eventSource.addEventListener("error", () => {
+          // Keep HTTP reachability separate; SSE can fail if firmware lacks /events
+        });
+      } catch (_) {}
     }
 
-    function cardinalFromDeg(deg) {
-      const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-      return dirs[Math.round(normalizeDeg(deg) / 45) % 8];
+    async function connectEsp(overrideBase = null) {
+      if (location.protocol === "https:") {
+        setStatus("HTTPS page detected: browser may block http://esp32.local (mixed content).");
+      }
+
+      const candidates = overrideBase
+        ? [normalizeBase(overrideBase)]
+        : [...new Set([activeEspBase, MDNS_BASE].map(normalizeBase).filter(Boolean))];
+
+      connectBtn.textContent = "Connecting...";
+      for (const base of candidates) {
+        const ok = await probeEsp(base);
+        if (ok) {
+          activeEspBase = base;
+          localStorage.setItem(STORAGE_KEY, base);
+          espOnline = true;
+          espBadge.textContent = "ONLINE";
+          espBadge.classList.add("ok");
+          connectBtn.textContent = "ESP Connected";
+          fallbackRow.classList.remove("show");
+          openSse(base);
+          setStatus(`Connected to ${base}`);
+          pushFrame();
+          return;
+        }
+      }
+
+      espOnline = false;
+      espBadge.textContent = "OFFLINE";
+      espBadge.classList.remove("ok");
+      connectBtn.textContent = "Connect ESP32";
+      fallbackRow.classList.add("show");
+      setStatus("mDNS/ESP not reachable. Enter local IP or check Wi-Fi/HTTPS.");
     }
 
-    function formatStopwatch(ms) {
-      const totalSec = Math.floor(ms / 1000);
-      const m = String(Math.floor(totalSec / 60)).padStart(2, "0");
-      const s = String(totalSec % 60).padStart(2, "0");
-      return `${m}:${s}`;
+    function haversine(a, b) {
+      const R = 6371000, r = (x) => (x * Math.PI) / 180;
+      const h = Math.sin(r(b.lat-a.lat)/2)**2 + Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(r(b.lon-a.lon)/2)**2;
+      return 2 * R * Math.asin(Math.sqrt(h));
     }
-
-    // Single tap on rotary encoder button
-    function zeroHeadingOffset() {
-      headingOffsetDeg = normalizeDeg(-rawHeadingDeg);
-      updateReadouts();
-      renderHud();
-      setStatus("ROTARY 1× // FRONT DIRECTION ZEROED");
+    function bearing(a, b) {
+      const r = (x) => (x * Math.PI) / 180, d = (x) => (x * 180) / Math.PI;
+      const y = Math.sin(r(b.lon-a.lon)) * Math.cos(r(b.lat));
+      const x = Math.cos(r(a.lat))*Math.sin(r(b.lat)) - Math.sin(r(a.lat))*Math.cos(r(b.lat))*Math.cos(r(b.lon-a.lon));
+      return normDeg(d(Math.atan2(y, x)));
     }
-
-    // Double tap on rotary encoder button
-    function cycleMode() {
-      modeIndex = (modeIndex + 1) % MODES.length;
-      updateReadouts();
-      renderHud();
-      setStatus(`ROTARY 2× // MODE: ${MODES[modeIndex]}`);
-    }
-
-    function parseGoogleMapsUrl(rawUrl) {
-      const str = (rawUrl || "").trim();
-      if (!str) return null;
+    function parseGmaps(url) {
       const patterns = [
         /@(-?\d+\.\d+),(-?\d+\.\d+)/,
         /[?&](?:q|query|destination|daddr)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/,
-        /\/dir\/[^/]*\/(-?\d+\.\d+),(-?\d+\.\d+)/,
         /(-?\d+\.\d+),\s*(-?\d+\.\d+)/
       ];
       for (const re of patterns) {
-        const m = str.match(re);
-        if (m) {
-          const lat = Number(m[1]);
-          const lon = Number(m[2]);
-          if (Number.isFinite(lat) && Number.isFinite(lon)) return { lat, lon };
-        }
+        const m = (url || "").match(re);
+        if (m) return { lat: Number(m[1]), lon: Number(m[2]) };
       }
       return null;
     }
 
-    function haversineMeters(a, b) {
-      const R = 6371000;
-      const toRad = (d) => (d * Math.PI) / 180;
-      const dLat = toRad(b.lat - a.lat);
-      const dLon = toRad(b.lon - a.lon);
-      const lat1 = toRad(a.lat);
-      const lat2 = toRad(b.lat);
-      const h =
-        Math.sin(dLat / 2) ** 2 +
-        Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
-      return 2 * R * Math.asin(Math.sqrt(h));
-    }
-
-    function bearingDeg(a, b) {
-      const toRad = (d) => (d * Math.PI) / 180;
-      const toDeg = (r) => (r * 180) / Math.PI;
-      const lat1 = toRad(a.lat);
-      const lat2 = toRad(b.lat);
-      const dLon = toRad(b.lon - a.lon);
-      const y = Math.sin(dLon) * Math.cos(lat2);
-      const x =
-        Math.cos(lat1) * Math.sin(lat2) -
-        Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
-      return normalizeDeg(toDeg(Math.atan2(y, x)));
-    }
-
-    // Small top-right compass clock showing heading direction
-    function drawHeadingClock(cx, cy, r, effectiveHeading) {
+    function drawClock(cx, cy, r, hdg) {
       ctx.save();
-      ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Rotate needle to reflect heading
+      ctx.strokeStyle = "#FFF";
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
       ctx.translate(cx, cy);
-      ctx.rotate((effectiveHeading * Math.PI) / 180);
-      ctx.beginPath();
-      ctx.moveTo(0, -r + 2);
-      ctx.lineTo(0, 2);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(0, -r + 1);
-      ctx.lineTo(-2, -r + 5);
-      ctx.lineTo(2, -r + 5);
-      ctx.closePath();
-      ctx.fillStyle = "#FFFFFF";
-      ctx.fill();
+      ctx.rotate((hdg * Math.PI) / 180);
+      ctx.beginPath(); ctx.moveTo(0, -r + 2); ctx.lineTo(0, 2); ctx.stroke();
       ctx.restore();
     }
 
-    // Proportional turn arrow (smoothly rotates to exact relative angle)
-    function drawProportionalArrow(cx, cy, relAngleDeg, size = 5) {
+    function drawArrow(cx, cy, relDeg, size = 5) {
       ctx.save();
       ctx.translate(cx, cy);
-      ctx.rotate((relAngleDeg * Math.PI) / 180);
+      ctx.rotate((relDeg * Math.PI) / 180);
+      ctx.fillStyle = "#FFF";
       ctx.beginPath();
       ctx.moveTo(0, -size);
       ctx.lineTo(size * 0.72, size * 0.75);
       ctx.lineTo(0, size * 0.3);
       ctx.lineTo(-size * 0.72, size * 0.75);
       ctx.closePath();
-      ctx.fillStyle = "#FFFFFF";
       ctx.fill();
       ctx.restore();
-    }
-
-    function drawRiderChevron(cx, cy) {
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.beginPath();
-      ctx.moveTo(0, -5);
-      ctx.lineTo(4, 4);
-      ctx.lineTo(0, 2);
-      ctx.lineTo(-4, 4);
-      ctx.closePath();
-      ctx.fillStyle = "#FFFFFF";
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Whole rotating map (heading-up like Google Maps)
-    function drawRotatingMap(effectiveHeading, distM, routeBearing) {
-      const cx = 64;
-      const cy = 28;
-
-      ctx.save();
-      ctx.translate(cx, cy);
-      // Rotate world opposite to rider heading so "front" is always UP
-      ctx.rotate((-effectiveHeading * Math.PI) / 180);
-
-      // Subtle rotated grid
-      ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 1;
-      for (let g = -36; g <= 36; g += 18) {
-        ctx.beginPath();
-        ctx.moveTo(g, -40);
-        ctx.lineTo(g, 40);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(-48, g);
-        ctx.lineTo(48, g);
-        ctx.stroke();
-      }
-
-      // Draw route vector & destination pin in world space
-      if (targetPos && currentPos) {
-        const rad = ((routeBearing - 90) * Math.PI) / 180;
-        const maxR = 26;
-        const scaledR = Math.min(maxR, Math.max(8, distM / 12));
-        const dx = Math.cos(rad) * scaledR;
-        const dy = Math.sin(rad) * scaledR;
-
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(dx, dy);
-        ctx.lineWidth = 2;
-        ctx.stroke();
-
-        ctx.fillStyle = "#FFFFFF";
-        ctx.beginPath();
-        ctx.arc(dx, dy, 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-
-      // Rider always locked pointing straight up at center
-      drawRiderChevron(cx, cy);
     }
 
     function renderHud() {
-      const effectiveHeading = normalizeDeg(rawHeadingDeg + headingOffsetDeg);
-      let distM = 0;
-      let routeBearing = effectiveHeading;
-      let relTurnDeg = 0;
-      let distText = "-- m";
-
+      const effHdg = normDeg(rawHeading + headingOffset);
+      let distM = 0, relTurn = 0, distStr = "--m";
       if (currentPos && targetPos) {
-        distM = haversineMeters(currentPos, targetPos);
-        routeBearing = bearingDeg(currentPos, targetPos);
-        relTurnDeg = signedAngleDeg(routeBearing - effectiveHeading);
-        distText = distM >= 1000 ? `${(distM / 1000).toFixed(1)}km` : `${Math.round(distM)}m`;
+        distM = haversine(currentPos, targetPos);
+        relTurn = signedDeg(bearing(currentPos, targetPos) - effHdg);
+        distStr = distM >= 1000 ? `${(distM/1000).toFixed(1)}km` : `${Math.round(distM)}m`;
       }
 
-      // Clear screen
-      ctx.fillStyle = "#000000";
+      ctx.fillStyle = "#000";
       ctx.fillRect(0, 0, OLED_W, OLED_H);
 
-      if (MODES[modeIndex] === "NAV") {
-        // Full rotating heading-up map
-        drawRotatingMap(effectiveHeading, distM, routeBearing);
-      } else {
-        // TRACK mode: Lean angle + auto-stopwatch + turn arrow
-        ctx.fillStyle = "#FFFFFF";
-        ctx.font = "bold 12px monospace";
-        ctx.fillText(`LEAN ${Math.round(leanAngleDeg)}°`, 4, 16);
-
-        ctx.font = "bold 14px monospace";
-        ctx.fillText(formatStopwatch(stopwatchMs), 4, 34);
-
-        // Simple horizon/lean bar
-        const bx = 54;
-        const by = 40;
-        const tiltRad = (Math.max(-55, Math.min(55, leanAngleDeg)) * Math.PI) / 180;
+      if (MODES[modeIdx] === "NAV") {
         ctx.save();
-        ctx.translate(bx, by);
-        ctx.rotate(tiltRad);
-        ctx.strokeStyle = "#FFFFFF";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(-24, 0);
-        ctx.lineTo(24, 0);
-        ctx.stroke();
+        ctx.translate(64, 26);
+        ctx.rotate((-effHdg * Math.PI) / 180);
+        ctx.strokeStyle = "#FFF";
+        for (let g = -24; g <= 24; g += 24) {
+          ctx.beginPath(); ctx.moveTo(g, -30); ctx.lineTo(g, 30); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(-40, g); ctx.lineTo(40, g); ctx.stroke();
+        }
+        if (currentPos && targetPos) {
+          const rad = ((bearing(currentPos, targetPos) - 90) * Math.PI) / 180;
+          const len = Math.min(24, Math.max(8, distM / 15));
+          ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(rad)*len, Math.sin(rad)*len); ctx.stroke();
+        }
         ctx.restore();
+        drawArrow(64, 26, 0, 5);
+      } else {
+        ctx.fillStyle = "#FFF";
+        ctx.font = "bold 12px monospace";
+        ctx.fillText(`LEAN ${Math.round(leanDeg)}°`, 4, 16);
+        ctx.fillText(fmtSw(stopwatchMs), 4, 34);
       }
 
-      // Top-right compass clock
-      drawHeadingClock(116, 12, 9, effectiveHeading);
-      ctx.fillStyle = "#FFFFFF";
+      drawClock(116, 12, 8, effHdg);
+      ctx.fillStyle = "#FFF";
       ctx.font = "9px monospace";
-      ctx.fillText(cardinalFromDeg(effectiveHeading), 92, 14);
+      ctx.fillText(cardDir(effHdg), 92, 14);
 
-      // Bottom strip: shrunken proportional turn arrow + distance on same line (no speedometer)
-      ctx.fillStyle = "#000000";
-      ctx.fillRect(0, 49, OLED_W, 15);
-      ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, 49.5);
-      ctx.lineTo(OLED_W, 49.5);
-      ctx.stroke();
-
-      drawProportionalArrow(10, 56, relTurnDeg, 5);
-      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 49, OLED_W, 1);
+      drawArrow(10, 56, relTurn, 5);
       ctx.font = "bold 11px monospace";
-      const degLabel = `${relTurnDeg >= 0 ? "+" : ""}${Math.round(relTurnDeg)}°`;
-      ctx.fillText(`${distText}  ${degLabel}`, 22, 60);
+      ctx.fillText(`${distStr} ${relTurn >= 0 ? "+" : ""}${Math.round(relTurn)}°`, 22, 60);
+
+      document.getElementById("modeVal").textContent = MODES[modeIdx];
+      document.getElementById("hdgVal").textContent = `${Math.round(effHdg)}° ${cardDir(effHdg)}`;
+      document.getElementById("leanVal").textContent = `${Math.round(leanDeg)}°`;
+      document.getElementById("swVal").textContent = fmtSw(stopwatchMs);
     }
 
-    function updateReadouts() {
-      const effectiveHeading = normalizeDeg(rawHeadingDeg + headingOffsetDeg);
-      modeReadout.textContent = MODES[modeIndex];
-      hdgReadout.textContent = `${Math.round(effectiveHeading)}° ${cardinalFromDeg(effectiveHeading)}`;
-      leanReadout.textContent = `${Math.round(leanAngleDeg)}°`;
-      swReadout.textContent = formatStopwatch(stopwatchMs);
-    }
-
-    // Pack 128x64 canvas into SH1106 vertical pages (1024 bytes)
-    function packSh1106Buffer() {
+    function packBuffer() {
       const img = ctx.getImageData(0, 0, OLED_W, OLED_H).data;
-      const pages = OLED_H / 8;
-      const out = new Uint8Array(OLED_W * pages);
-      for (let page = 0; page < pages; page++) {
+      const out = new Uint8Array((OLED_W * OLED_H) / 8);
+      for (let p = 0; p < 8; p++) {
         for (let x = 0; x < OLED_W; x++) {
-          let byte = 0;
+          let b = 0;
           for (let bit = 0; bit < 8; bit++) {
-            const y = page * 8 + bit;
-            const idx = (y * OLED_W + x) * 4;
-            const lum = 0.299 * img[idx] + 0.587 * img[idx + 1] + 0.114 * img[idx + 2];
-            if (lum >= 128) byte |= (1 << bit);
+            const i = ((p * 8 + bit) * OLED_W + x) * 4;
+            if (0.299*img[i] + 0.587*img[i+1] + 0.114*img[i+2] >= 128) b |= (1 << bit);
           }
-          out[page * OLED_W + x] = byte;
+          out[p * OLED_W + x] = b;
         }
       }
       return out;
     }
 
-    async function pushFrameToEsp32() {
-      if (!espConnected) return;
+    async function pushFrame() {
+      if (!espOnline) return;
       try {
-        const res = await fetch(`${ESP_BASE_URL}/frame`, {
-          method: "POST",
-          headers: { "Content-Type": "application/octet-stream" },
-          body: packSh1106Buffer()
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      } catch (err) {
-        setStatus(`ESP PUSH ERR: ${err.message}`);
-      }
-    }
-
-    // One-tap ESP32 connection (opens SSE for rotary single/double tap)
-    async function connectEsp32() {
-      try {
-        setStatus(`CONNECTING TO ${ESP_BASE_URL}...`);
-        if (eventSource) eventSource.close();
-        eventSource = new EventSource(`${ESP_BASE_URL}/events`);
-
-        eventSource.addEventListener("open", () => {
-          espConnected = true;
-          espBadge.textContent = "ESP ONLINE";
-          espBadge.classList.add("connected");
-          connectEspBtn.textContent = "ESP Connected";
-          setStatus("ESP32 LINK ESTABLISHED // READY");
-          pushFrameToEsp32();
-        });
-
-        // Rotary encoder single tap -> zero heading
-        eventSource.addEventListener("knob_single", zeroHeadingOffset);
-        // Rotary encoder double tap -> switch NAV / TRACK mode
-        eventSource.addEventListener("knob_double", cycleMode);
-
-        eventSource.addEventListener("error", () => {
-          espConnected = false;
-          espBadge.textContent = "ESP OFFLINE";
-          espBadge.classList.remove("connected");
-          connectEspBtn.textContent = "Connect ESP32";
-        });
-      } catch (err) {
-        setStatus(`CONNECT FAILED: ${err.message}`);
-      }
-    }
-
-    async function requestMotionPermissions() {
-      if (
-        typeof DeviceOrientationEvent !== "undefined" &&
-        typeof DeviceOrientationEvent.requestPermission === "function"
-      ) {
-        const state = await DeviceOrientationEvent.requestPermission();
-        if (state !== "granted") throw new Error("Orientation permission denied");
-      }
-    }
-
-    function handleOrientation(event) {
-      let heading = null;
-      if (typeof event.webkitCompassHeading === "number" && Number.isFinite(event.webkitCompassHeading)) {
-        heading = event.webkitCompassHeading;
-      } else if (typeof event.alpha === "number" && Number.isFinite(event.alpha)) {
-        heading = (360 - event.alpha) % 360;
-      }
-      if (heading !== null) {
-        rawHeadingDeg = normalizeDeg(heading);
-        hasCompass = true;
-      }
-      if (typeof event.gamma === "number" && Number.isFinite(event.gamma)) {
-        leanAngleDeg = event.gamma; // Phone roll angle for bike lean
-      }
-      updateReadouts();
-      renderHud();
-    }
-
-    async function startMap() {
-      const parsed = parseGoogleMapsUrl(gmapsUrlEl.value);
-      if (!parsed) {
-        setStatus("PASTE A VALID GOOGLE MAPS LINK WITH COORDINATES FIRST");
-        return;
-      }
-      targetPos = parsed;
-
-      try {
-        await requestMotionPermissions();
-      } catch (err) {
-        setStatus(`SENSOR WARN: ${err.message}`);
-      }
-
-      if (!("geolocation" in navigator)) {
-        setStatus("GEOLOCATION NOT SUPPORTED");
-        return;
-      }
-
-      isRunning = true;
-      toggleMapBtn.textContent = "Stop Map";
-      toggleMapBtn.classList.add("primary-stop");
-
-      window.addEventListener("deviceorientation", handleOrientation, true);
-
-      watchId = navigator.geolocation.watchPosition(
-        (pos) => {
-          const nextPos = { lat: pos.coords.latitude, lon: pos.coords.longitude };
-
-          // Update GPS every 5 meters of movement
-          if (!lastAcceptedPos || haversineMeters(lastAcceptedPos, nextPos) >= MIN_GPS_MOVE_METERS) {
-            const now = Date.now();
-            if (lastAcceptedPos) {
-              // Bike moved -> auto-start/keep stopwatch running
-              stopwatchRunning = true;
-              lastMoveMs = now;
-            }
-            lastAcceptedPos = nextPos;
-            currentPos = nextPos;
-
-            if (!hasCompass && typeof pos.coords.heading === "number" && Number.isFinite(pos.coords.heading)) {
-              rawHeadingDeg = normalizeDeg(pos.coords.heading);
-            }
-          }
-          renderHud();
-        },
-        (err) => setStatus(`GPS ERR: ${err.message}`),
-        { enableHighAccuracy: true, maximumAge: 500, timeout: 10000 }
-      );
-
-      lastTickMs = Date.now();
-      pushTimer = setInterval(() => {
-        const now = Date.now();
-        const dt = now - lastTickMs;
-        lastTickMs = now;
-
-        // Auto-stop stopwatch if no 5m movement for 4 seconds
-        if (stopwatchRunning && now - lastMoveMs > 4000) {
-          stopwatchRunning = false;
-        }
-        if (stopwatchRunning) {
-          stopwatchMs += dt;
-        }
-
-        updateReadouts();
-        renderHud();
-        pushFrameToEsp32();
-      }, FRAME_INTERVAL_MS);
-
-      setStatus(`NAV ACTIVE // 5M GPS STEP // ${MODES[modeIndex]}`);
-    }
-
-    function stopMap() {
-      if (watchId !== null) {
-        navigator.geolocation.clearWatch(watchId);
-        watchId = null;
-      }
-      if (pushTimer !== null) {
-        clearInterval(pushTimer);
-        pushTimer = null;
-      }
-      window.removeEventListener("deviceorientation", handleOrientation, true);
-      stopwatchRunning = false;
-      isRunning = false;
-      toggleMapBtn.textContent = "Start Map";
-      toggleMapBtn.classList.remove("primary-stop");
-      updateReadouts();
-      renderHud();
-      pushFrameToEsp32();
-      setStatus("MAP STOPPED");
-    }
-
-    connectEspBtn.addEventListener("click", connectEsp32);
-    modeBtn.addEventListener("click", cycleMode);
-    zeroBtn.addEventListener("click", zeroHeadingOffset);
-    toggleMapBtn.addEventListener("click", () => (isRunning ? stopMap() : startMap()));
-
-    gmapsUrlEl.addEventListener("input", () => {
-      const parsed = parseGoogleMapsUrl(gmapsUrlEl.value);
-      if (parsed) {
-        targetPos = parsed;
-        renderHud();
-        setStatus(`DEST LOCKED: ${parsed.lat.toFixed(5)}, ${parsed.lon.toFixed(5)}`);
-      }
-    });
-
-    updateReadouts();
-    renderHud();
-  </script>
-</body>
-</html>
+        await fetch
