@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>KTM Live OLED Map</title>
+  <title>KTM Beeline Portrait HUD</title>
   <style>
     body { font-family: system-ui, sans-serif; max-width: 440px; margin: 12px auto; padding: 0 12px; background: #111; color: #eee; }
     input, button { width: 100%; padding: 10px; margin: 5px 0; box-sizing: border-box; font-size: 15px; border-radius: 6px; border: 1px solid #444; }
@@ -11,14 +11,15 @@
     button.sec { background: #333; }
     .row { display: flex; gap: 8px; }
     .row > * { flex: 1; }
-    canvas { width: 100%; height: auto; image-rendering: pixelated; border: 2px solid #0f0; background: #000; margin-top: 8px; }
-    #log { font-size: 12px; color: #aaa; margin-top: 6px; word-break: break-word; }
+    canvas#hudCanvas { width: 168px; height: 336px; display: block; margin: 10px auto 0; image-rendering: pixelated; border: 2px solid #333; border-radius: 999px; background: #000; }
+    #log { font-size: 12px; color: #aaa; margin-top: 8px; word-break: break-word; }
   </style>
 </head>
 <body>
-  <h3 style="margin:6px 0">KTM Live Map → ESP32 OLED</h3>
+  <h3 style="margin:6px 0">KTM Beeline Portrait HUD -> ESP32</h3>
 
   <input id="espIp" placeholder="ESP32 IP (e.g. 10.99.232.92)">
+  <input id="destPaste" placeholder="Paste Google Maps link or lat,lon" oninput="parseDestInput()">
 
   <div class="row">
     <div><small>Destination Lat</small><input id="tlat" value="27.6768453"></div>
@@ -26,26 +27,355 @@
   </div>
 
   <div class="row">
-    <button type="button" onclick="startNav()">Start Live Map</button>
-    <button type="button" class="sec" onclick="openGoogleMaps()">Google Maps</button>
+    <button id="startBtn" type="button" onclick="startNav()">Start Live Nav</button>
+    <button id="gmBtn" type="button" class="sec" onclick="openGoogleMaps()">Google Maps</button>
   </div>
 
-  <canvas id="oledCanvas" width="128" height="64"></canvas>
-  <div id="log">Route + road branches only (128×64 XBM).</div>
+  <canvas id="hudCanvas" width="64" height="128"></canvas>
+  <div id="log">Beeline-style 64x128 portrait HUD -> 128x64 XBM.</div>
 
   <script>
-    const canvas = document.getElementById('oledCanvas');
-    const ctx = canvas.getContext('2d');
+    const PW = 64, PH = 128;
+    const BANNER_TOP = 84;
+    const POS_X = 32, POS_Y = 72;
+    const AHEAD_MAX_M = 850;
+    const FWD_FACTOR = 0.48;
+
+    const hudCanvas = document.getElementById('hudCanvas');
+    const ctx = hudCanvas.getContext('2d');
     const logEl = document.getElementById('log');
 
     let curLat = 27.6710, curLon = 85.3239;
-    let zoom = 15;
-    let routeCoords = [];
-    let roadBranches = []; // array of [[lon,lat], ...]
-    let lastOverpassFetch = 0;
-    let lastOverpassKey = '';
-    let timer = null;
-    let watchId = null;
+    let prevLat = null, prevLon = null;
+    let headingDeg = 0;
+    let curSpeedKmh = NaN;
+    let zoom = 16;
+    let routeCoords = [], routeSteps = [];
+    let roadBranches = [];
+    let lastOverpassMs = 0;
+    let routeRemainM = null, routeTotalM = null;
+    let timer = null, watchId = null;
+    let keepAliveCtx = null, keepAliveOsc = null;
+
+    function getIp() {
+      return document.getElementById('espIp').value.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '');
+    }
+
+    function parseDestInput() {
+      const val = document.getElementById('destPaste').value.trim();
+      const m = val.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
+      if (m) {
+        document.getElementById('tlat').value = m[1];
+        document.getElementById('tlon').value = m[2];
+      }
+    }
+
+    function mPerDegLat() { return 110540; }
+    function mPerDegLon(lat) { return 111320 * Math.cos(lat * Math.PI / 180); }
+
+    function haversineM(lon1, lat1, lon2, lat2) {
+      const R = 6371000, toR = Math.PI / 180;
+      const dLat = (lat2 - lat1) * toR, dLon = (lon2 - lon1) * toR;
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * toR) * Math.cos(lat2 * toR) * Math.sin(dLon / 2) ** 2;
+      return 2 * R * Math.asin(Math.sqrt(a));
+    }
+
+    function bearingDeg(lon1, lat1, lon2, lat2) {
+      const toR = Math.PI / 180;
+      const dLon = (lon2 - lon1) * toR;
+      const y = Math.sin(dLon) * Math.cos(lat2 * toR);
+      const x = Math.cos(lat1 * toR) * Math.sin(lat2 * toR) - Math.sin(lat1 * toR) * Math.cos(lat2 * toR) * Math.cos(dLon);
+      return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+    }
+
+    function nearestRouteIndex(coords, lon, lat) {
+      let best = 0, bd = Infinity;
+      for (let i = 0; i < coords.length; i += 4) {
+        const d = haversineM(lon, lat, coords[i][0], coords[i][1]);
+        if (d < bd) { bd = d; best = i; }
+      }
+      const lo = Math.max(0, best - 4), hi = Math.min(coords.length - 1, best + 4);
+      for (let i = lo; i <= hi; i++) {
+        const d = haversineM(lon, lat, coords[i][0], coords[i][1]);
+        if (d < bd) { bd = d; best = i; }
+      }
+      return best;
+    }
+
+    function startSilentKeepAlive() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx || keepAliveCtx) return;
+        keepAliveCtx = new AudioCtx();
+        const gain = keepAliveCtx.createGain();
+        gain.gain.value = 0.00001;
+        keepAliveOsc = keepAliveCtx.createOscillator();
+        keepAliveOsc.frequency.value = 20;
+        keepAliveOsc.connect(gain);
+        gain.connect(keepAliveCtx.destination);
+        keepAliveOsc.start();
+      } catch (_) {}
+    }
+
+    async function fetchRoute() {
+      const tlat = parseFloat(document.getElementById('tlat').value);
+      const tlon = parseFloat(document.getElementById('tlon').value);
+      if (Number.isNaN(tlat) || Number.isNaN(tlon)) return;
+      const url = `https://router.project-osrm.org/route/v1/driving/${curLon},${curLat};${tlon},${tlat}?overview=full&geometries=geojson&steps=true`;
+      try {
+        const res = await fetch(url);
+        const data = await res.json();
+        if (data.routes && data.routes.length > 0) {
+          routeCoords = data.routes[0].geometry.coordinates;
+          routeSteps = data.routes[0].legs[0].steps;
+          routeRemainM = data.routes[0].distance;
+          if (routeTotalM == null) routeTotalM = routeRemainM;
+        }
+      } catch (e) {
+        logEl.textContent = 'Route error: ' + e.message;
+      }
+    }
+
+    async function fetchBranches() {
+      const now = Date.now();
+      if (now - lastOverpassMs < 30000) return;
+      const d = 0.0035;
+      const q = `[out:json][timeout:6];way["highway"~"primary|secondary|tertiary|residential"](${curLat-d},${curLon-d},${curLat+d},${curLon+d});out geom;`;
+      try {
+        const res = await fetch('https://overpass-api.de/api/interpreter', {
+          method: 'POST',
+          body: 'data=' + encodeURIComponent(q)
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        roadBranches = (data.elements || [])
+          .filter(e => e.geometry && e.geometry.length > 1)
+          .slice(0, 40)
+          .map(e => e.geometry.map(p => [p.lon, p.lat]));
+        lastOverpassMs = now;
+      } catch (_) {}
+    }
+
+    function arrowKind(m) {
+      const t = m.type || '', mod = m.modifier || '';
+      if (t.startsWith('roundabout') || t === 'rotary') return 'roundabout';
+      if (t === 'arrive') return 'arrive';
+      if (t === 'uturn') return 'uturn';
+      if (mod.includes('left')) return 'left';
+      if (mod.includes('right')) return 'right';
+      return 'straight';
+    }
+
+    function nextTurnInfo() {
+      if (!routeSteps || routeSteps.length === 0) return { kind: 'right', dist: 300 };
+      let acc = 0;
+      for (let i = 0; i < routeSteps.length; i++) {
+        const m = routeSteps[i].maneuver;
+        if (i === 0 && m.type === 'depart') { acc += routeSteps[i].distance; continue; }
+        if (m.type === 'arrive') return { kind: 'arrive', dist: acc };
+        return { kind: arrowKind(m), dist: acc };
+      }
+      return { kind: 'straight', dist: 0 };
+    }
+
+    function splitDist(m) {
+      if (m == null || isNaN(m)) return { val: '--', unit: '' };
+      if (m < 1000) {
+        const step = m < 100 ? 10 : 50;
+        return { val: String(Math.round(m / step) * step), unit: 'm' };
+      }
+      return { val: (m / 1000).toFixed(1), unit: 'km' };
+    }
+
+    function projectPts(coords, sinH, cosH, kx, ky, mpp, startIdx = 0) {
+      const pts = [];
+      for (let i = startIdx; i < coords.length; i++) {
+        const east = (coords[i][0] - curLon) * kx;
+        const north = (curLat - coords[i][1]) * ky;
+        const fwd = east * sinH + north * cosH;
+        const lat2 = east * cosH - north * sinH;
+        const sx = POS_X + lat2 / mpp;
+        const sy = POS_Y - (fwd * FWD_FACTOR) / mpp;
+        if (fwd > AHEAD_MAX_M || sy < -16) break;
+        pts.push([sx, sy]);
+      }
+      return pts;
+    }
+
+    function strokePoly(pts, width, color, dash = []) {
+      if (pts.length < 2) return;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      pts.forEach(([x, y], i) => { if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawTurnIcon(kind, x, y) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.strokeStyle = '#fff';
+      ctx.fillStyle = '#fff';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      if (kind === 'right') {
+        ctx.moveTo(-4, 8); ctx.lineTo(-4, -2); ctx.lineTo(5, -2);
+        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(3, -6); ctx.lineTo(9, -2); ctx.lineTo(3, 2); ctx.closePath(); ctx.fill();
+      } else if (kind === 'left') {
+        ctx.moveTo(4, 8); ctx.lineTo(4, -2); ctx.lineTo(-5, -2);
+        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-3, -6); ctx.lineTo(-9, -2); ctx.lineTo(-3, 2); ctx.closePath(); ctx.fill();
+      } else {
+        ctx.moveTo(0, 8); ctx.lineTo(0, -4);
+        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-4, -3); ctx.lineTo(0, -9); ctx.lineTo(4, -3); ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function renderBeelineHud() {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, PW, PH);
+
+      const th = headingDeg * Math.PI / 180;
+      const sinH = Math.sin(th), cosH = Math.cos(th);
+      const kx = mPerDegLon(curLat), ky = mPerDegLat();
+      const mpp = 156543.03392 * Math.cos(curLat * Math.PI / 180) / Math.pow(2, zoom);
+
+      // Subtle vertical spine like the reference HUD
+      ctx.fillStyle = '#222';
+      ctx.fillRect(POS_X - 2, 0, 5, PH);
+
+      // Faint double-line cross-streets
+      for (const way of roadBranches) {
+        const pts = projectPts(way, sinH, cosH, kx, ky, mpp, 0);
+        strokePoly(pts, 4, '#2a2a2a');
+        strokePoly(pts, 1, '#000');
+      }
+
+      // Main route ribbon with dark halo + crisp white core
+      if (routeCoords.length > 1) {
+        const idx = Math.max(0, nearestRouteIndex(routeCoords, curLon, curLat) - 2);
+        const pts = projectPts(routeCoords, sinH, cosH, kx, ky, mpp, idx);
+        strokePoly(pts, 9, '#000');
+        strokePoly(pts, 6.5, '#fff');
+      }
+
+      // Bottom HUD band
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, BANNER_TOP, PW, PH - BANNER_TOP);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, BANNER_TOP, PW, 1);
+
+      const nt = nextTurnInfo();
+      const dInfo = splitDist(nt ? nt.dist : NaN);
+      drawTurnIcon(nt ? nt.kind : 'straight', 12, BANNER_TOP + 18);
+
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = 'bold 14px monospace';
+      ctx.fillText(dInfo.val, 24, BANNER_TOP + 5);
+      ctx.font = 'bold 8px monospace';
+      ctx.fillText(dInfo.unit, 25, BANNER_TOP + 21);
+
+      // Bottom curved progress arc (approximated with 1-bit segments)
+      const prog = (routeRemainM != null && routeTotalM)
+        ? Math.min(1, Math.max(0, 1 - routeRemainM / routeTotalM)) : 0.35;
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#333';
+      ctx.beginPath();
+      ctx.arc(32, 92, 28, Math.PI * 0.18, Math.PI * 0.82);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(32, 92, 28, Math.PI * 0.18, Math.PI * (0.18 + 0.64 * prog));
+      ctx.stroke();
+
+      // Speed sign ring (bottom-right)
+      const spd = Number.isNaN(curSpeedKmh) ? '--' : String(Math.round(curSpeedKmh));
+      ctx.fillStyle = '#000';
+      ctx.beginPath(); ctx.arc(54, 118, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(54, 118, 8, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 7px monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(spd, 54, 118.5);
+
+      // Rider chevron with black halo
+      ctx.beginPath();
+      ctx.moveTo(POS_X, POS_Y - 10);
+      ctx.lineTo(POS_X + 8, POS_Y + 8);
+      ctx.lineTo(POS_X, POS_Y + 4);
+      ctx.lineTo(POS_X - 8, POS_Y + 8);
+      ctx.closePath();
+      ctx.fillStyle = '#000'; ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(POS_X, POS_Y - 8);
+      ctx.lineTo(POS_X + 6, POS_Y + 6);
+      ctx.lineTo(POS_X, POS_Y + 3);
+      ctx.lineTo(POS_X - 6, POS_Y + 6);
+      ctx.closePath();
+      ctx.fillStyle = '#fff'; ctx.fill();
+    }
+
+    function packRotatedXbm() {
+      const rot = document.createElement('canvas');
+      rot.width = 128; rot.height = 64;
+      const rctx = rot.getContext('2d');
+      rctx.fillStyle = '#000';
+      rctx.fillRect(0, 0, 128, 64);
+      rctx.translate(128, 0);
+      rctx.rotate(Math.PI / 2);
+      rctx.drawImage(hudCanvas, 0, 0);
+
+      const px = rctx.getImageData(0, 0, 128, 64).data;
+      const xbm = new Uint8Array(1024);
+      for (let y = 0; y < 64; y++) {
+        for (let x = 0; x < 128; x++) {
+          if (px[(y * 128 + x) * 4] > 120) {
+            xbm[y * 16 + (x >> 3)] |= (1 << (x & 7));
+          }
+        }
+      }
+      return xbm;
+    }
+
+    async function renderAndPush() {
+      renderBeelineHud();
+      const ip = getIp();
+      if (!ip) return;
+      try {
+        const st = await fetch(`http://${ip}/state`).then(r => r.text()).catch(() => '');
+        if (st) {
+          const parts = st.split(',');
+          const z = parseInt(parts[3], 10);
+          if (z >= 12 && z <= 18) zoom = z;
+        }
+        const xbm = packRotatedXbm();
+        const res = await fetch(`http://${ip}/frame`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: xbm
+        });
+        logEl.textContent = res.ok
+          ? `Beeline HUD pushed | HDG ${Math.round(headingDeg)}° | Z${zoom}`
+          : `ESP32 HTTP ${res.status}`;
+      } catch (e) {
+        logEl.textContent = `Push error: ${e.message}`;
+      }
+    }
 
     function openGoogleMaps() {
       const tlat = document.getElementById('tlat').value.trim();
@@ -55,174 +385,46 @@
       if (!win) window.location.href = url;
     }
 
-    function lonToX(lon, z) { return ((lon + 180) / 360) * Math.pow(2, z) * 256; }
-    function latToY(lat, z) {
-      const r = lat * Math.PI / 180;
-      return ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * Math.pow(2, z) * 256;
-    }
-
-    async function fetchRoute() {
-      const tlat = parseFloat(document.getElementById('tlat').value);
-      const tlon = parseFloat(document.getElementById('tlon').value);
-      if (Number.isNaN(tlat) || Number.isNaN(tlon)) return;
-      const url = `https://router.project-osrm.org/route/v1/driving/${curLon},${curLat};${tlon},${tlat}?overview=full&geometries=geojson`;
-      try {
-        const res = await fetch(url);
-        const data = await res.json();
-        if (data.routes && data.routes.length > 0) {
-          routeCoords = data.routes[0].geometry.coordinates;
-        }
-      } catch (e) {
-        logEl.textContent = 'Route error: ' + e.message;
-      }
-    }
-
-    async function fetchRoadBranches() {
-      const now = Date.now();
-      const key = `${curLat.toFixed(3)},${curLon.toFixed(3)},${zoom}`;
-      if (key === lastOverpassKey && now - lastOverpassFetch < 20000) return;
-
-      const dLat = 0.008 * Math.pow(2, 15 - zoom);
-      const dLon = 0.010 * Math.pow(2, 15 - zoom);
-      const s = (curLat - dLat).toFixed(5);
-      const n = (curLat + dLat).toFixed(5);
-      const w = (curLon - dLon).toFixed(5);
-      const e = (curLon + dLon).toFixed(5);
-
-      const query = `[out:json][timeout:8];way["highway"~"motorway|trunk|primary|secondary|tertiary|residential|unclassified|service"](${s},${w},${n},${e});out geom;`;
-      try {
-        const res = await fetch('https://overpass-api.de/api/interpreter', {
-          method: 'POST',
-          body: 'data=' + encodeURIComponent(query)
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        const ways = [];
-        for (const el of (data.elements || [])) {
-          if (el.geometry && el.geometry.length > 1) {
-            ways.push(el.geometry.map(p => [p.lon, p.lat]));
-          }
-        }
-        roadBranches = ways;
-        lastOverpassFetch = now;
-        lastOverpassKey = key;
-      } catch (_) {
-        // Keep previous branches if Overpass rate-limits
-      }
-    }
-
-    async function renderAndPush() {
-      const ip = document.getElementById('espIp').value.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '');
-      const tlat = parseFloat(document.getElementById('tlat').value);
-      const tlon = parseFloat(document.getElementById('tlon').value);
-
-      const topLeftX = lonToX(curLon, zoom) - 64;
-      const topLeftY = latToY(curLat, zoom) - 32;
-
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, 128, 64);
-
-      // 1. Road branches only (thin white lines, no labels/buildings)
-      ctx.strokeStyle = '#999';
-      ctx.lineWidth = 1;
-      ctx.lineJoin = 'round';
-      for (const way of roadBranches) {
-        ctx.beginPath();
-        way.forEach(([lon, lat], idx) => {
-          const x = lonToX(lon, zoom) - topLeftX;
-          const y = latToY(lat, zoom) - topLeftY;
-          if (idx === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        });
-        ctx.stroke();
-      }
-
-      // 2. Active OSRM route path (bright thick white with black halo)
-      if (routeCoords.length > 1) {
-        ctx.beginPath();
-        routeCoords.forEach(([lon, lat], idx) => {
-          const x = lonToX(lon, zoom) - topLeftX;
-          const y = latToY(lat, zoom) - topLeftY;
-          if (idx === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        });
-        ctx.strokeStyle = '#000';
-        ctx.lineWidth = 5;
-        ctx.stroke();
-        ctx.strokeStyle = '#fff';
-        ctx.lineWidth = 3;
-        ctx.stroke();
-      }
-
-      // 3. Destination marker
-      if (!Number.isNaN(tlat) && !Number.isNaN(tlon)) {
-        const dx = Math.round(lonToX(tlon, zoom) - topLeftX);
-        const dy = Math.round(latToY(tlat, zoom) - topLeftY);
-        if (dx >= -4 && dx <= 132 && dy >= -4 && dy <= 68) {
-          ctx.fillStyle = '#000'; ctx.fillRect(dx - 4, dy - 4, 8, 8);
-          ctx.fillStyle = '#fff'; ctx.fillRect(dx - 3, dy - 3, 6, 6);
-        }
-      }
-
-      // 4. Current position dot
-      ctx.fillStyle = '#000';
-      ctx.beginPath(); ctx.arc(64, 32, 5, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#fff';
-      ctx.beginPath(); ctx.arc(64, 32, 3, 0, Math.PI * 2); ctx.fill();
-
-      // Pack 128x64 LSB-first XBM (1024 bytes)
-      const pixels = ctx.getImageData(0, 0, 128, 64).data;
-      const xbm = new Uint8Array(1024);
-      for (let y = 0; y < 64; y++) {
-        for (let x = 0; x < 128; x++) {
-          const i = (y * 128 + x) * 4;
-          if (pixels[i] > 110) {
-            xbm[y * 16 + (x >> 3)] |= (1 << (x & 7));
-          }
-        }
-      }
-
-      if (!ip) {
-        logEl.textContent = 'Preview updated (enter ESP32 IP to push).';
-        return;
-      }
-
-      try {
-        const st = await fetch(`http://${ip}/state`).then(r => r.text()).catch(() => '');
-        if (st) {
-          const parts = st.split(',');
-          const z = parseInt(parts[parts.length - 1], 10);
-          if (z >= 10 && z <= 18) zoom = z;
-        }
-        const res = await fetch(`http://${ip}/frame`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream' },
-          body: xbm
-        });
-        logEl.textContent = res.ok
-          ? `Pushed branches+route (${roadBranches.length} ways) Z${zoom}`
-          : `ESP32 HTTP ${res.status}`;
-      } catch (e) {
-        logEl.textContent = `Push error: ${e.message}`;
-      }
-    }
-
     async function startNav() {
-      logEl.textContent = 'Loading route & road branches...';
+      parseDestInput();
+      startSilentKeepAlive();
+      const ip = getIp();
+      const tlat = document.getElementById('tlat').value.trim();
+      const tlon = document.getElementById('tlon').value.trim();
+      if (ip) {
+        fetch(`http://${ip}/nav`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain' },
+          body: `${tlat},${tlon},1`
+        }).catch(() => {});
+      }
+
       if (navigator.geolocation && watchId === null) {
         watchId = navigator.geolocation.watchPosition(
-          pos => { curLat = pos.coords.latitude; curLon = pos.coords.longitude; },
-          () => {},
+          pos => {
+            const lat = pos.coords.latitude;
+            const lon = pos.coords.longitude;
+            if (typeof pos.coords.heading === 'number' && !Number.isNaN(pos.coords.heading)) {
+              headingDeg = pos.coords.heading;
+            } else if (prevLat !== null && prevLon !== null && haversineM(prevLon, prevLat, lon, lat) > 3) {
+              headingDeg = bearingDeg(prevLon, prevLat, lon, lat);
+            }
+            prevLat = lat; prevLon = lon;
+            curLat = lat; curLon = lon;
+            curSpeedKmh = (pos.coords.speed != null) ? pos.coords.speed * 3.6 : NaN;
+          },
+          err => { logEl.textContent = 'GPS note: ' + err.message; },
           { enableHighAccuracy: true, maximumAge: 1000 }
         );
       }
-      await Promise.all([fetchRoute(), fetchRoadBranches()]);
+
+      await Promise.all([fetchRoute(), fetchBranches()]);
       await renderAndPush();
       if (timer) clearInterval(timer);
       timer = setInterval(async () => {
-        await Promise.all([fetchRoute(), fetchRoadBranches()]);
+        await Promise.all([fetchRoute(), fetchBranches()]);
         await renderAndPush();
-      }, 2500);
+      }, 2000);
     }
   </script>
 </body>
