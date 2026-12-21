@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MINT NAV</title>
+  <title>KTM Beeline Portrait HUD</title>
   <style>
     body { font-family: system-ui, sans-serif; max-width: 440px; margin: 12px auto; padding: 0 12px; background: #111; color: #eee; }
     input, button { width: 100%; padding: 10px; margin: 5px 0; box-sizing: border-box; font-size: 15px; border-radius: 6px; border: 1px solid #444; }
@@ -32,7 +32,7 @@
   </div>
 
   <canvas id="hudCanvas" width="64" height="128"></canvas>
-  <div id="log">Beeline-style 64x128 portrait HUD -> 128x64 XBM.</div>
+  <div id="log">1-bit blue HUD: dashed roads + bold center route.</div>
 
   <script>
     const PW = 64, PH = 128;
@@ -140,7 +140,7 @@
       const now = Date.now();
       if (now - lastOverpassMs < 30000) return;
       const d = 0.0035;
-      const q = `[out:json][timeout:6];way["highway"~"primary|secondary|tertiary|residential"](${curLat-d},${curLon-d},${curLat+d},${curLon+d});out geom;`;
+      const q = `[out:json][timeout:6];way["highway"~"primary|secondary|tertiary"](${curLat-d},${curLon-d},${curLat+d},${curLon+d});out geom;`;
       try {
         const res = await fetch('https://overpass-api.de/api/interpreter', {
           method: 'POST',
@@ -150,7 +150,7 @@
         const data = await res.json();
         roadBranches = (data.elements || [])
           .filter(e => e.geometry && e.geometry.length > 1)
-          .slice(0, 40)
+          .slice(0, 35)
           .map(e => e.geometry.map(p => [p.lon, p.lat]));
         lastOverpassMs = now;
       } catch (_) {}
@@ -250,23 +250,19 @@
       const kx = mPerDegLon(curLat), ky = mPerDegLat();
       const mpp = 156543.03392 * Math.cos(curLat * Math.PI / 180) / Math.pow(2, zoom);
 
-      // Subtle vertical spine like the reference HUD
-      ctx.fillStyle = '#222';
-      ctx.fillRect(POS_X - 2, 0, 5, PH);
-
-      // Faint double-line cross-streets
+      // Dashed 1-bit cross-streets (visible on blue OLED)
       for (const way of roadBranches) {
         const pts = projectPts(way, sinH, cosH, kx, ky, mpp, 0);
-        strokePoly(pts, 4, '#2a2a2a');
-        strokePoly(pts, 1, '#000');
+        strokePoly(pts, 1, '#fff', [2, 4]);
       }
 
-      // Main route ribbon with dark halo + crisp white core
+      // Route corridor: white outer casing -> black channel -> bold white center line
       if (routeCoords.length > 1) {
         const idx = Math.max(0, nearestRouteIndex(routeCoords, curLon, curLat) - 2);
         const pts = projectPts(routeCoords, sinH, cosH, kx, ky, mpp, idx);
-        strokePoly(pts, 9, '#000');
-        strokePoly(pts, 6.5, '#fff');
+        strokePoly(pts, 9, '#fff');
+        strokePoly(pts, 6.5, '#000');
+        strokePoly(pts, 3, '#fff');
       }
 
       // Bottom HUD band
@@ -287,16 +283,18 @@
       ctx.font = 'bold 8px monospace';
       ctx.fillText(dInfo.unit, 25, BANNER_TOP + 21);
 
-      // Bottom curved progress arc (approximated with 1-bit segments)
+      // Bottom progress arc
       const prog = (routeRemainM != null && routeTotalM)
         ? Math.min(1, Math.max(0, 1 - routeRemainM / routeTotalM)) : 0.35;
       ctx.lineWidth = 2;
-      ctx.strokeStyle = '#333';
+      ctx.strokeStyle = '#fff';
+      ctx.setLineDash([2, 3]);
       ctx.beginPath();
       ctx.arc(32, 92, 28, Math.PI * 0.18, Math.PI * 0.82);
       ctx.stroke();
 
-      ctx.strokeStyle = '#fff';
+      ctx.setLineDash([]);
+      ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.arc(32, 92, 28, Math.PI * 0.18, Math.PI * (0.18 + 0.64 * prog));
       ctx.stroke();
@@ -312,7 +310,7 @@
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(spd, 54, 118.5);
 
-      // Rider chevron with black halo
+      // Rider chevron with crisp black halo + white core
       ctx.beginPath();
       ctx.moveTo(POS_X, POS_Y - 10);
       ctx.lineTo(POS_X + 8, POS_Y + 8);
@@ -320,12 +318,13 @@
       ctx.lineTo(POS_X - 8, POS_Y + 8);
       ctx.closePath();
       ctx.fillStyle = '#000'; ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
 
       ctx.beginPath();
-      ctx.moveTo(POS_X, POS_Y - 8);
-      ctx.lineTo(POS_X + 6, POS_Y + 6);
-      ctx.lineTo(POS_X, POS_Y + 3);
-      ctx.lineTo(POS_X - 6, POS_Y + 6);
+      ctx.moveTo(POS_X, POS_Y - 7);
+      ctx.lineTo(POS_X + 5, POS_Y + 5);
+      ctx.lineTo(POS_X, POS_Y + 2);
+      ctx.lineTo(POS_X - 5, POS_Y + 5);
       ctx.closePath();
       ctx.fillStyle = '#fff'; ctx.fill();
     }
@@ -370,7 +369,7 @@
           body: xbm
         });
         logEl.textContent = res.ok
-          ? `Beeline HUD pushed | HDG ${Math.round(headingDeg)}° | Z${zoom}`
+          ? `1-bit HUD pushed | HDG ${Math.round(headingDeg)}° | Z${zoom}`
           : `ESP32 HTTP ${res.status}`;
       } catch (e) {
         logEl.textContent = `Push error: ${e.message}`;
