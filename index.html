@@ -107,7 +107,7 @@
         <button id="startBtn" type="button">Start Nav</button>
         <button id="sendBtn" class="sec" type="button">Send Frame</button>
       </div>
-      <div id="status" class="status">Ready · 5m countdown · Tuned 64px ribbon</div>
+      <div id="status" class="status">Ready · 5m countdown · Wide-cased HUD</div>
       <div class="hint">
         If Brave blocks HTTPS → HTTP: <a id="directStatusLink" href="http://10.225.89.92/status" target="_blank" rel="noopener">open /status directly</a>
       </div>
@@ -146,7 +146,7 @@
     } catch (_) {}
 
     let running = false, watchId = null, loopId = null, routeTimerId = null, sse = null;
-    let curPos = null, destPos = null, routePts = [], branchSegs = [], steps = [];
+    let curPos = null, destPos = null, routePts = [], branchPolys = [], steps = [];
     let compassHdg = 0, gpsCourse = null, hdgOffset = 0, connected = false;
     let panX = 0, panY = 0;
     let zoomStep = 0;
@@ -249,20 +249,38 @@
       }
     }
 
-    function buildBranchesFromSteps(legSteps) {
-      const segs = [];
+    function buildIntersections(legSteps, pts) {
+      const polys = [];
+      const seen = new Set();
+
+      const addCrossRoad = (origin, brA, brB, lenA, lenB) => {
+        const key = `${origin.lat.toFixed(4)},${origin.lon.toFixed(4)},${Math.round(brA)}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        const pA = offsetLatLon(origin, norm(brA), lenA);
+        const pB = offsetLatLon(origin, norm(brB), lenB);
+        polys.push([pA, origin, pB]);
+      };
+
       for (const st of legSteps || []) {
         const loc = st.maneuver?.location;
         if (!Array.isArray(loc) || loc.length < 2) continue;
         const origin = { lat: loc[1], lon: loc[0] };
         const brIn = typeof st.maneuver?.bearing_before === "number" ? st.maneuver.bearing_before : 0;
         const brOut = typeof st.maneuver?.bearing_after === "number" ? st.maneuver.bearing_after : 90;
-        for (const b of [norm(brIn + 90), norm(brIn - 90)]) {
-          if (Math.abs(signed(b - brOut)) < 22 || Math.abs(signed(b - brIn)) < 22) continue;
-          segs.push([origin, offsetLatLon(origin, b, 55)]);
+        const sideBase = norm(brIn + 90);
+        addCrossRoad(origin, sideBase, norm(sideBase + 180), 46, 46);
+        if (Math.abs(signed(brOut - brIn)) > 35) {
+          addCrossRoad(origin, norm(brOut + 180), norm(brIn + 180), 34, 34);
         }
       }
-      return segs.slice(0, 10);
+
+      if (polys.length === 0 && pts.length > 1) {
+        const mid = pts[Math.floor(pts.length / 2)];
+        const br = bearing(pts[0], pts[pts.length - 1]);
+        addCrossRoad(mid, norm(br + 90), norm(br - 90), 50, 50);
+      }
+      return polys.slice(0, 10);
     }
 
     function nearestRouteBearing() {
@@ -293,10 +311,11 @@
       lastRouteFetchMs = now;
       routePts = [curPos, destPos];
       const baseBr = bearing(curPos, destPos);
-      branchSegs = [
-        [curPos, offsetLatLon(curPos, norm(baseBr + 90), 48)],
-        [curPos, offsetLatLon(curPos, norm(baseBr - 90), 48)]
-      ];
+      branchPolys = [[
+        offsetLatLon(curPos, norm(baseBr - 90), 42),
+        curPos,
+        offsetLatLon(curPos, norm(baseBr + 90), 42)
+      ]];
       updateStepProgress();
       try {
         const url = `https://router.project-osrm.org/route/v1/driving/${curPos.lon},${curPos.lat};${destPos.lon},${destPos.lat}?overview=full&geometries=geojson&steps=true`;
@@ -307,8 +326,7 @@
         if (!r) return;
         routePts = r.geometry.coordinates.map(([lon, lat]) => ({ lat, lon }));
         steps = (r.legs?.[0]?.steps || []).slice();
-        const parsedBranches = buildBranchesFromSteps(steps);
-        if (parsedBranches.length) branchSegs = parsedBranches;
+        branchPolys = buildIntersections(steps, routePts);
         updateStepProgress();
       } catch (_) {}
     }
@@ -351,6 +369,15 @@
       });
     }
 
+    function traceSharpChevron(cx, cy, tipLen, halfBase, notchY) {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - tipLen);
+      ctx.lineTo(cx + halfBase, cy + tipLen * 0.82);
+      ctx.lineTo(cx, cy + notchY);
+      ctx.lineTo(cx - halfBase, cy + tipLen * 0.82);
+      ctx.closePath();
+    }
+
     function renderHud() {
       try {
         updateStepProgress();
@@ -383,47 +410,45 @@
           const scale = 0.14 * Math.pow(1.45, zoomStep);
 
           ctx.lineCap = "round";
-          ctx.lineJoin = "round";
+          ctx.lineJoin = "miter";
+          ctx.miterLimit = 2;
 
-          // 1. Outlined side-road branches (tuned for 64px OLED)
-          if (branchSegs.length) {
+          // 1. Real connected intersections (outer casing + hollow roadbed)
+          if (branchPolys.length) {
             ctx.strokeStyle = "#fff";
-            ctx.lineWidth = 3.2;
-            ctx.beginPath();
-            for (const [a, b] of branchSegs) {
-              const [x1, y1] = projectPt(a, curPos, cosLat, rad, scale, cx, cy);
-              const [x2, y2] = projectPt(b, curPos, cosLat, rad, scale, cx, cy);
-              ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+            ctx.lineWidth = 5.0;
+            for (const poly of branchPolys) {
+              tracePolyline(poly, curPos, cosLat, rad, scale, cx, cy);
+              ctx.stroke();
             }
-            ctx.stroke();
-
             ctx.strokeStyle = "#000";
-            ctx.lineWidth = 1.6;
-            ctx.beginPath();
-            for (const [a, b] of branchSegs) {
-              const [x1, y1] = projectPt(a, curPos, cosLat, rad, scale, cx, cy);
-              const [x2, y2] = projectPt(b, curPos, cosLat, rad, scale, cx, cy);
-              ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+            ctx.lineWidth = 2.8;
+            for (const poly of branchPolys) {
+              tracePolyline(poly, curPos, cosLat, rad, scale, cx, cy);
+              ctx.stroke();
             }
-            ctx.stroke();
           }
 
-          // 2. Main destination ribbon: tuned outer casing -> dark seam -> filled white core
+          // 2. Main destination path: wider outline, dark seam, thinner highlight
           if (routePts.length > 1) {
             ctx.strokeStyle = "#fff";
-            ctx.lineWidth = 6.8;
+            ctx.lineWidth = 8.2;
             tracePolyline(routePts, curPos, cosLat, rad, scale, cx, cy);
             ctx.stroke();
 
             ctx.strokeStyle = "#000";
-            ctx.lineWidth = 4.8;
+            ctx.lineWidth = 6.2;
             tracePolyline(routePts, curPos, cosLat, rad, scale, cx, cy);
             ctx.stroke();
 
+            ctx.save();
+            ctx.shadowColor = "#fff";
+            ctx.shadowBlur = 5;
             ctx.strokeStyle = "#fff";
-            ctx.lineWidth = 3.4;
+            ctx.lineWidth = 2.6;
             tracePolyline(routePts, curPos, cosLat, rad, scale, cx, cy);
             ctx.stroke();
+            ctx.restore();
           }
         } else if (destPos) {
           ctx.strokeStyle = "#fff";
@@ -435,25 +460,25 @@
           ctx.setLineDash([]);
         }
 
-        // 3. Tuned chevron cutout + cased arrow
+        // 3. Sharp chevron with directional dark clearance from road
         const rcx = cx + panX, rcy = cy + panY;
+        ctx.save();
+        ctx.strokeStyle = "#000";
         ctx.fillStyle = "#000";
-        ctx.beginPath();
-        ctx.arc(rcx, rcy + 1, 10.5, 0, Math.PI * 2);
+        ctx.lineWidth = 7.0;
+        ctx.lineJoin = "miter";
+        ctx.miterLimit = 2;
+        traceSharpChevron(rcx, rcy + 1, 11.5, 9.5, 2.2);
+        ctx.stroke();
         ctx.fill();
 
         ctx.strokeStyle = "#fff";
         ctx.fillStyle = "#fff";
-        ctx.lineWidth = 2.0;
-        ctx.lineJoin = "round";
-        ctx.beginPath();
-        ctx.moveTo(rcx, rcy - 10.5);
-        ctx.lineTo(rcx + 9.5, rcy + 8.5);
-        ctx.lineTo(rcx, rcy + 3.2);
-        ctx.lineTo(rcx - 9.5, rcy + 8.5);
-        ctx.closePath();
+        ctx.lineWidth = 1.6;
+        traceSharpChevron(rcx, rcy, 10.5, 8.5, 2.0);
         ctx.stroke();
         ctx.fill();
+        ctx.restore();
         ctx.restore();
 
         ctx.fillStyle = "#fff";
