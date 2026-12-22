@@ -107,7 +107,7 @@
         <button id="startBtn" type="button">Start Nav</button>
         <button id="sendBtn" class="sec" type="button">Send Frame</button>
       </div>
-      <div id="status" class="status">Ready · 5m countdown · Ribbon HUD</div>
+      <div id="status" class="status">Ready · 5m countdown · Cased ribbon HUD</div>
       <div class="hint">
         If Brave blocks HTTPS → HTTP: <a id="directStatusLink" href="http://10.225.89.92/status" target="_blank" rel="noopener">open /status directly</a>
       </div>
@@ -259,10 +259,10 @@
         const brOut = typeof st.maneuver?.bearing_after === "number" ? st.maneuver.bearing_after : 90;
         for (const b of [norm(brIn + 90), norm(brIn - 90)]) {
           if (Math.abs(signed(b - brOut)) < 22 || Math.abs(signed(b - brIn)) < 22) continue;
-          segs.push([origin, offsetLatLon(origin, b, 48)]);
+          segs.push([origin, offsetLatLon(origin, b, 55)]);
         }
       }
-      return segs.slice(0, 12);
+      return segs.slice(0, 10);
     }
 
     function nearestRouteBearing() {
@@ -283,7 +283,6 @@
         const d = haversine(curPos, routePts[i]);
         if (d < bestDist) { bestDist = d; bestIdx = i; }
       }
-      // Keep real GPS if within 40m; otherwise snap rider marker onto route start
       if (bestDist > 40) curPos = { ...routePts[bestIdx] };
     }
 
@@ -295,8 +294,8 @@
       routePts = [curPos, destPos];
       const baseBr = bearing(curPos, destPos);
       branchSegs = [
-        [curPos, offsetLatLon(curPos, norm(baseBr + 90), 42)],
-        [curPos, offsetLatLon(curPos, norm(baseBr - 90), 42)]
+        [curPos, offsetLatLon(curPos, norm(baseBr + 90), 48)],
+        [curPos, offsetLatLon(curPos, norm(baseBr - 90), 48)]
       ];
       updateStepProgress();
       try {
@@ -344,6 +343,14 @@
       return [cx + rx * scale + panX, cy + ry * scale + panY];
     }
 
+    function tracePolyline(pts, origin, cosLat, rad, scale, cx, cy) {
+      ctx.beginPath();
+      pts.forEach((p, idx) => {
+        const [sx, sy] = projectPt(p, origin, cosLat, rad, scale, cx, cy);
+        if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      });
+    }
+
     function renderHud() {
       try {
         updateStepProgress();
@@ -364,7 +371,7 @@
         ctx.fillText(distText, 24, 15);
 
         const mapTop = 23, mapBot = 116;
-        const cx = W / 2, cy = 88;
+        const cx = W / 2, cy = 92;
         ctx.save();
         ctx.beginPath();
         ctx.rect(0, mapTop, W, mapBot - mapTop);
@@ -375,61 +382,47 @@
           const rad = (-hdg * Math.PI) / 180;
           const scale = 0.14 * Math.pow(1.45, zoomStep);
 
-          // 1. Faint fading side-road stubs (Beeline reference)
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+
+          // 1. Outlined side-road branches (casing + hollow center)
           if (branchSegs.length) {
-            ctx.lineCap = "round";
+            ctx.strokeStyle = "#fff";
+            ctx.lineWidth = 4.2;
+            ctx.beginPath();
             for (const [a, b] of branchSegs) {
               const [x1, y1] = projectPt(a, curPos, cosLat, rad, scale, cx, cy);
               const [x2, y2] = projectPt(b, curPos, cosLat, rad, scale, cx, cy);
-              const grad = ctx.createLinearGradient(x1, y1, x2, y2);
-              grad.addColorStop(0, "rgba(255,255,255,0.42)");
-              grad.addColorStop(1, "rgba(255,255,255,0.0)");
-              ctx.strokeStyle = grad;
-              ctx.lineWidth = 2.2;
-              ctx.beginPath();
-              ctx.moveTo(x1, y1);
-              ctx.lineTo(x2, y2);
-              ctx.stroke();
+              ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
             }
+            ctx.stroke();
+
+            ctx.strokeStyle = "#000";
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            for (const [a, b] of branchSegs) {
+              const [x1, y1] = projectPt(a, curPos, cosLat, rad, scale, cx, cy);
+              const [x2, y2] = projectPt(b, curPos, cosLat, rad, scale, cx, cy);
+              ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+            }
+            ctx.stroke();
           }
 
-          // 2. Bold outlined Beeline-style destination ribbon
+          // 2. Main destination ribbon: outer casing -> dark seam -> filled white core
           if (routePts.length > 1) {
-            ctx.lineCap = "round";
-            ctx.lineJoin = "round";
-
-            // Crisp dark border around ribbon
-            ctx.strokeStyle = "#000";
-            ctx.lineWidth = 9.5;
-            ctx.beginPath();
-            routePts.forEach((p, idx) => {
-              const [sx, sy] = projectPt(p, curPos, cosLat, rad, scale, cx, cy);
-              if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
-            });
-            ctx.stroke();
-
-            // Soft white glow halo
-            ctx.save();
-            ctx.shadowColor = "#fff";
-            ctx.shadowBlur = 10;
-            ctx.strokeStyle = "#e5e7eb";
-            ctx.lineWidth = 6.2;
-            ctx.beginPath();
-            routePts.forEach((p, idx) => {
-              const [sx, sy] = projectPt(p, curPos, cosLat, rad, scale, cx, cy);
-              if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
-            });
-            ctx.stroke();
-            ctx.restore();
-
-            // Solid white ribbon core
             ctx.strokeStyle = "#fff";
-            ctx.lineWidth = 4.5;
-            ctx.beginPath();
-            routePts.forEach((p, idx) => {
-              const [sx, sy] = projectPt(p, curPos, cosLat, rad, scale, cx, cy);
-              if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
-            });
+            ctx.lineWidth = 8.4;
+            tracePolyline(routePts, curPos, cosLat, rad, scale, cx, cy);
+            ctx.stroke();
+
+            ctx.strokeStyle = "#000";
+            ctx.lineWidth = 6.2;
+            tracePolyline(routePts, curPos, cosLat, rad, scale, cx, cy);
+            ctx.stroke();
+
+            ctx.strokeStyle = "#fff";
+            ctx.lineWidth = 4.6;
+            tracePolyline(routePts, curPos, cosLat, rad, scale, cx, cy);
             ctx.stroke();
           }
         } else if (destPos) {
@@ -442,28 +435,24 @@
           ctx.setLineDash([]);
         }
 
-        // 3. Bold outlined rider arrow seated right on the ribbon
+        // 3. Chevron cutout + cased arrow matching sketch separation
         const rcx = cx + panX, rcy = cy + panY;
-        ctx.strokeStyle = "#000";
         ctx.fillStyle = "#000";
-        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        ctx.arc(rcx, rcy + 1, 13, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = "#fff";
+        ctx.fillStyle = "#fff";
+        ctx.lineWidth = 2.2;
         ctx.lineJoin = "round";
         ctx.beginPath();
-        ctx.moveTo(rcx, rcy - 11.5);
+        ctx.moveTo(rcx, rcy - 10.5);
         ctx.lineTo(rcx + 9.5, rcy + 8.5);
         ctx.lineTo(rcx, rcy + 3.2);
         ctx.lineTo(rcx - 9.5, rcy + 8.5);
         ctx.closePath();
         ctx.stroke();
-        ctx.fill();
-
-        ctx.fillStyle = "#fff";
-        ctx.beginPath();
-        ctx.moveTo(rcx, rcy - 11.5);
-        ctx.lineTo(rcx + 9.5, rcy + 8.5);
-        ctx.lineTo(rcx, rcy + 3.2);
-        ctx.lineTo(rcx - 9.5, rcy + 8.5);
-        ctx.closePath();
         ctx.fill();
         ctx.restore();
 
