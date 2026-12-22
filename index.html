@@ -1,477 +1,264 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SCOUT Blue-OLED Beeline HUD</title>
-  <style>
-    :root {
-      --bg: #040912;
-      --panel: #0a1424;
-      --blue: #38bdf8;
-      --blue-dim: #164e63;
-      --danger: #ef4444;
-      --text: #e0f2fe;
-      --muted: #7dd3fc;
-      --border: #1e3a5f;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      background: var(--bg);
-      color: var(--text);
-      padding: 12px;
-    }
-    .app {
-      max-width: 420px;
-      margin: 0 auto;
-      display: grid;
-      gap: 10px;
-    }
-    .card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 12px;
-      display: grid;
-      gap: 8px;
-    }
-    .scout-shell {
-      margin: 0 auto;
-      width: 196px;
-      aspect-ratio: 64 / 128;
-      background: #02060d;
-      border: 2px solid var(--blue);
-      border-radius: 16px;
-      padding: 6px;
-      box-shadow: 0 0 22px rgba(56, 189, 248, 0.22);
-      display: grid;
-    }
-    canvas#hudCanvas {
-      width: 100%;
-      height: 100%;
-      image-rendering: pixelated;
-      background: #000814;
-    }
-    .meta {
-      display: flex;
-      justify-content: space-between;
-      font-size: 11px;
-      color: var(--muted);
-    }
-    label {
-      font-size: 11px;
-      color: var(--muted);
-      display: grid;
-      gap: 4px;
-    }
-    input, select {
-      width: 100%;
-      padding: 9px 10px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: #040b16;
-      color: var(--text);
-      font-family: inherit;
-      font-size: 13px;
-    }
-    .row { display: flex; gap: 8px; }
-    button {
-      flex: 1;
-      padding: 10px;
-      border-radius: 8px;
-      border: 0;
-      font-family: inherit;
-      font-weight: 700;
-      font-size: 12px;
-      cursor: pointer;
-      background: var(--blue);
-      color: #03111f;
-    }
-    button.secondary { background: var(--blue-dim); color: var(--text); }
-    button.stop { background: var(--danger); color: #fff; }
-    .devices { display: grid; gap: 6px; }
-    .dev {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 7px 9px;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      background: #040b16;
-      font-size: 12px;
-    }
-    .dev button { flex: 0 0 auto; padding: 5px 9px; }
-    .status { font-size: 12px; color: var(--muted); min-height: 16px; word-break: break-word; }
-  </style>
-</head>
-<body>
-  <main class="app">
-    <section class="card">
-      <div class="scout-shell">
-        <canvas id="hudCanvas" width="64" height="128"></canvas>
-      </div>
-      <div class="meta">
-        <span id="viewReadout">VIEW: NAV</span>
-        <span id="hdgReadout">HDG: 0°</span>
-        <span id="leanReadout">LEAN: 0°</span>
-      </div>
-    </section>
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <ESPmDNS.h>
+#include <Preferences.h>
+#include <Wire.h>
+#include <U8g2lib.h>
 
-    <section class="card">
-      <label>
-        ESP32 mDNS / IP (Wi-Fi: 13rrr)
-        <input id="espUrl" type="url" value="http://esp32.local" />
-      </label>
-      <div class="row">
-        <label style="flex:1;">
-          Channel (Walkie-Talkie)
-          <select id="channelSelect"></select>
-        </label>
-        <div style="display:flex;align-items:flex-end;">
-          <button id="searchBtn" class="secondary" type="button">Search Device</button>
-        </div>
-      </div>
-      <div id="deviceList" class="devices"></div>
+// -------- Hotspot / Wi-Fi Config --------
+const char* WIFI_SSID   = "YOUR_HOTSPOT_NAME";
+const char* WIFI_PASS   = "YOUR_HOTSPOT_PASSWORD";
+const char* MDNS_NAME   = "esp32";
+const char* DEVICE_NAME = "SCOUT-HUD";
 
-      <label>
-        Google Maps Link (Beeline Target)
-        <input id="gmapsUrl" type="url" placeholder="Paste URL with @lat,lon or ?q=lat,lon" />
-      </label>
-      <div class="row">
-        <button id="toggleMapBtn" type="button">Start Map</button>
-        <button id="viewBtn" class="secondary" type="button">Next View (2×)</button>
-      </div>
-      <div class="row">
-        <button id="zeroBtn" class="secondary" type="button">Zero Front (1×)</button>
-        <button id="testBtn" class="secondary" type="button">Send Frame</button>
-      </div>
-      <div id="status" class="status">Beeline HUD ready.</div>
-    </section>
-  </main>
+const int I2C_SDA    = 8;
+const int I2C_SCL    = 9;
+const int ENC_SW_PIN = 4;
 
-  <script>
-    const W = 64, H = 128, MIN_STEP_M = 5;
-    const VIEWS = ["NAV", "LEAN", "TIMER", "ROUTE"];
+const int PORTRAIT_W = 64;
+const int PORTRAIT_H = 128;
+const size_t FRAME_BYTES = (PORTRAIT_W * PORTRAIT_H) / 8;
+const bool PORTRAIT_ROTATE_90 = true;
 
-    const canvas = document.getElementById("hudCanvas");
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+U8G2_SH1106_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0, U8X8_PIN_NONE);
 
-    const espUrlEl = document.getElementById("espUrl");
-    const channelEl = document.getElementById("channelSelect");
-    const searchBtn = document.getElementById("searchBtn");
-    const deviceListEl = document.getElementById("deviceList");
-    const gmapsUrlEl = document.getElementById("gmapsUrl");
-    const toggleMapBtn = document.getElementById("toggleMapBtn");
-    const viewBtn = document.getElementById("viewBtn");
-    const zeroBtn = document.getElementById("zeroBtn");
-    const testBtn = document.getElementById("testBtn");
-    const statusEl = document.getElementById("status");
+WebServer server(80);
+Preferences prefs;
+WiFiClient sseClient;
+bool sseConnected = false;
 
-    for (let i = 1; i <= 16; i++) {
-      const ch = `CH-${String(i).padStart(2, "0")}`;
-      const o = document.createElement("option");
-      o.value = ch; o.textContent = ch;
-      channelEl.appendChild(o);
+uint8_t oledAddr = 0x3C;
+bool oledOk = false;
+uint8_t frameBuf[FRAME_BYTES];
+
+String activeChannel = "CH-01";
+unsigned long lastChannelMs = 0;
+const unsigned long LEASE_MS = 15000;
+
+bool wifiConnecting = false;
+unsigned long wifiConnectStartMs = 0;
+unsigned long lastRetryMs = 0;
+bool mdnsStarted = false;
+bool hudFrameActive = false;
+
+enum KnobEv { EV_NONE, EV_SINGLE, EV_DOUBLE };
+volatile KnobEv pendingEv = EV_NONE;
+bool lastBtn = HIGH, waitingTap = false;
+unsigned long dbMs = 0, tap1Ms = 0;
+
+void sendCors() {
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  server.sendHeader("Access-Control-Allow-Headers", "Content-Type, X-Hud-Channel");
+  server.sendHeader("Cache-Control", "no-store");
+}
+
+uint8_t scanI2c() {
+  uint8_t firstAddr = 0;
+  for (uint8_t addr = 0x08; addr <= 0x77; addr++) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission(true) == 0) {
+      if (addr == 0x3C || addr == 0x3D) return addr;
+      if (!firstAddr) firstAddr = addr;
     }
-    channelEl.value = localStorage.getItem("hud_ch") || "CH-01";
-    espUrlEl.value = localStorage.getItem("hud_host") || "http://esp32.local";
+    delay(1);
+  }
+  return firstAddr;
+}
 
-    let viewIdx = 0, rawHdg = 0, hdgOffset = 0, leanDeg = 0;
-    let running = false, watchId = null, timerId = null, sse = null;
-    let curPos = null, lastStepPos = null, destPos = null;
-    let swMs = 0, swActive = false, lastTick = Date.now(), lastMove = 0;
-
-    const norm = (d) => ((d % 360) + 360) % 360;
-    const signed = (d) => { const n = norm(d); return n > 180 ? n - 360 : n; };
-    const setStatus = (m) => { statusEl.textContent = m; };
-    const getCh = () => channelEl.value;
-    const getHost = () => espUrlEl.value.trim().replace(/\/+$/, "");
-
-    function haversine(a, b) {
-      const R = 6371000, r = (x) => (x * Math.PI) / 180;
-      const h = Math.sin(r(b.lat-a.lat)/2)**2 + Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(r(b.lon-a.lon)/2)**2;
-      return 2 * R * Math.asin(Math.sqrt(h));
+void drawPortraitPixel(int x, int y, bool on) {
+  if (!on) return;
+  if (PORTRAIT_ROTATE_90) {
+    if (x >= 0 && x < PORTRAIT_W && y >= 0 && y < PORTRAIT_H) {
+      u8g2.drawPixel(y, (PORTRAIT_W - 1) - x);
     }
-    function bearing(a, b) {
-      const r = (x) => (x * Math.PI) / 180, d = (x) => (x * 180) / Math.PI;
-      const y = Math.sin(r(b.lon-a.lon)) * Math.cos(r(b.lat));
-      const x = Math.cos(r(a.lat))*Math.sin(r(b.lat)) - Math.sin(r(a.lat))*Math.cos(r(b.lat))*Math.cos(r(b.lon-a.lon));
-      return norm(d(Math.atan2(y, x)));
-    }
-    function parseMaps(url) {
-      const m = (url || "").match(/@(-?\d+\.\d+),(-?\d+\.\d+)|[?&](?:q|query|destination)=(-?\d+\.\d+),(-?\d+\.\d+)|(-?\d+\.\d+),\s*(-?\d+\.\d+)/);
-      if (!m) return null;
-      const lat = Number(m[1] || m[3] || m[5]);
-      const lon = Number(m[2] || m[4] || m[6]);
-      return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null;
-    }
+  } else if (x >= 0 && x < 128 && y >= 0 && y < 64) {
+    u8g2.drawPixel(x, y);
+  }
+}
 
-    function drawTurnArrow(cx, cy, angleDeg, size = 8) {
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate((angleDeg * Math.PI) / 180);
-      ctx.fillStyle = "#38BDF8";
-      ctx.beginPath();
-      ctx.moveTo(0, -size);
-      ctx.lineTo(size * 0.75, size * 0.7);
-      ctx.lineTo(0, size * 0.28);
-      ctx.lineTo(-size * 0.75, size * 0.7);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
+void drawStatus(const char* l1, const String& l2, const String& l3) {
+  if (!oledOk) return;
+  u8g2.setPowerSave(0);
+  u8g2.clearBuffer();
+  u8g2.setFont(u8g2_font_6x10_tf);
+  u8g2.drawFrame(0, 0, 128, 64);
+  u8g2.drawStr(6, 16, l1);
+  u8g2.drawStr(6, 33, l2.c_str());
+  u8g2.drawStr(6, 50, l3.c_str());
+  u8g2.sendBuffer();
+}
 
-    function renderHud() {
-      const effHdg = norm(rawHdg + hdgOffset);
-      let distM = 0, relTurn = 0, distTxt = "--m";
-      if (curPos && destPos) {
-        distM = haversine(curPos, destPos);
-        relTurn = signed(bearing(curPos, destPos) - effHdg);
-        distTxt = distM >= 1000 ? `${(distM/1000).toFixed(1)}k` : `${Math.round(distM)}m`;
-      }
-
-      ctx.fillStyle = "#000000";
-      ctx.fillRect(0, 0, W, H);
-
-      ctx.strokeStyle = "#38BDF8";
-      ctx.strokeRect(0.5, 0.5, W - 1, 24);
-      drawTurnArrow(13, 13, relTurn, 8);
-      ctx.fillStyle = "#38BDF8";
-      ctx.font = "bold 11px monospace";
-      ctx.fillText(distTxt, 26, 17);
-
-      const view = VIEWS[viewIdx];
-      if (view === "NAV") {
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(1, 26, W - 2, 78);
-        ctx.clip();
-        ctx.translate(W / 2, 68);
-        ctx.rotate((-effHdg * Math.PI) / 180);
-        ctx.strokeStyle = "#164E63";
-        for (let g = -60; g <= 60; g += 16) {
-          ctx.beginPath(); ctx.moveTo(g, -70); ctx.lineTo(g, 70); ctx.stroke();
-          ctx.beginPath(); ctx.moveTo(-70, g); ctx.lineTo(70, g); ctx.stroke();
-        }
-        if (curPos && destPos) {
-          const rad = ((bearing(curPos, destPos) - 90) * Math.PI) / 180;
-          const len = Math.min(34, Math.max(10, distM / 14));
-          ctx.strokeStyle = "#38BDF8";
-          ctx.lineWidth = 2;
-          ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(rad)*len, Math.sin(rad)*len); ctx.stroke();
-        }
-        ctx.restore();
-        drawTurnArrow(W / 2, 68, 0, 5);
-      } else if (view === "LEAN") {
-        ctx.fillStyle = "#38BDF8";
-        ctx.font = "bold 12px monospace";
-        ctx.fillText("LEAN", 6, 42);
-        ctx.font = "bold 18px monospace";
-        ctx.fillText(`${Math.round(leanDeg)}°`, 6, 64);
-        ctx.save();
-        ctx.translate(W / 2, 86);
-        ctx.rotate((Math.max(-55, Math.min(55, leanDeg)) * Math.PI) / 180);
-        ctx.strokeStyle = "#38BDF8";
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.moveTo(-26, 0); ctx.lineTo(26, 0); ctx.stroke();
-        ctx.restore();
-      } else if (view === "TIMER") {
-        const s = Math.floor(swMs / 1000);
-        const mm = String(Math.floor(s / 60)).padStart(2, "0");
-        const ss = String(s % 60).padStart(2, "0");
-        ctx.fillStyle = "#38BDF8";
-        ctx.font = "10px monospace";
-        ctx.fillText(swActive ? "AUTO RUN" : "PAUSED", 6, 42);
-        ctx.font = "bold 16px monospace";
-        ctx.fillText(`${mm}:${ss}`, 6, 66);
-        ctx.font = "10px monospace";
-        ctx.fillText("5M STEP", 6, 92);
-      } else {
-        ctx.fillStyle = "#38BDF8";
-        ctx.font = "10px monospace";
-        ctx.fillText("ROUTE", 6, 42);
-        ctx.font = "bold 13px monospace";
-        ctx.fillText(`BRG ${Math.round(curPos && destPos ? bearing(curPos, destPos) : effHdg)}°`, 6, 64);
-        ctx.fillText(`REL ${relTurn >= 0 ? "+" : ""}${Math.round(relTurn)}°`, 6, 84);
-      }
-
-      ctx.fillStyle = "#38BDF8";
-      ctx.fillRect(0, 106, W, 22);
-      ctx.fillStyle = "#000814";
-      ctx.font = "bold 9px monospace";
-      const clock = new Date().toTimeString().slice(0, 5);
-      ctx.fillText(`${getCh()} ${clock}`, 4, 117);
-      ctx.fillText(`${Math.round(effHdg)}° ${view}`, 4, 126);
-
-      document.getElementById("viewReadout").textContent = `VIEW: ${view}`;
-      document.getElementById("hdgReadout").textContent = `HDG: ${Math.round(effHdg)}°`;
-      document.getElementById("leanReadout").textContent = `LEAN: ${Math.round(leanDeg)}°`;
-    }
-
-    function packPortraitBuffer() {
-      const img = ctx.getImageData(0, 0, W, H).data;
-      const out = new Uint8Array((W * H) / 8);
-      for (let page = 0; page < H / 8; page++) {
-        for (let x = 0; x < W; x++) {
-          let b = 0;
-          for (let bit = 0; bit < 8; bit++) {
-            const idx = ((page * 8 + bit) * W + x) * 4;
-            if ((img[idx] + img[idx + 1] + img[idx + 2]) / 3 >= 96) b |= (1 << bit);
-          }
-          out[page * W + x] = b;
-        }
-      }
-      return out;
-    }
-
-    async function pushFrame() {
-      const base = getHost();
-      if (!base) return;
-      const ch = getCh();
-      try {
-        const res = await fetch(`${base}/frame?ch=${encodeURIComponent(ch)}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/octet-stream", "X-Hud-Channel": ch },
-          body: packPortraitBuffer()
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      } catch (e) {
-        if (running) setStatus(`Push error (${ch}): ${e.message}`);
+void drawPortraitBuffer(const uint8_t* buf) {
+  if (!oledOk) return;
+  u8g2.setPowerSave(0);
+  u8g2.clearBuffer();
+  for (int page = 0; page < PORTRAIT_H / 8; page++) {
+    for (int x = 0; x < PORTRAIT_W; x++) {
+      uint8_t bits = buf[page * PORTRAIT_W + x];
+      for (int bit = 0; bit < 8; bit++) {
+        if (bits & (1 << bit)) drawPortraitPixel(x, page * 8 + bit, true);
       }
     }
+  }
+  u8g2.sendBuffer();
+}
 
-    async function probeHost(base, ms = 700) {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), ms);
-      try {
-        const r = await fetch(`${base}/status?ch=${encodeURIComponent(getCh())}`, { cache: "no-store", signal: ctrl.signal });
-        if (!r.ok) return null;
-        const j = await r.json().catch(() => ({}));
-        return { base, name: j.device || "ESP32-HUD", ch: j.channel || getCh() };
-      } catch (_) {
-        try {
-          await fetch(`${base}/status`, { mode: "no-cors", cache: "no-store", signal: ctrl.signal });
-          return { base, name: "ESP32", ch: getCh() };
-        } catch (__) { return null; }
-      } finally { clearTimeout(t); }
+bool initOled() {
+  Wire.end();
+  delay(20);
+  Wire.setTimeOut(50);
+  if (!Wire.begin(I2C_SDA, I2C_SCL, 400000)) return false;
+
+  uint8_t found = scanI2c();
+  oledAddr = found ? found : 0x3C;
+
+  u8g2.setI2CAddress(oledAddr << 1);
+  if (!u8g2.begin()) return false;
+  u8g2.setPowerSave(0);
+  u8g2.setContrast(255);
+  oledOk = true;
+  drawStatus("SCOUT HUD", String("0x") + String(oledAddr, HEX), activeChannel);
+  return true;
+}
+
+String reqChannel() {
+  if (server.hasArg("ch") && server.arg("ch").length()) return server.arg("ch");
+  if (server.hasHeader("X-Hud-Channel")) {
+    String h = server.header("X-Hud-Channel");
+    h.trim();
+    if (h.length()) return h;
+  }
+  return activeChannel;
+}
+
+bool checkChannel(const String& ch) {
+  unsigned long now = millis();
+  if (now - lastChannelMs > LEASE_MS || ch == activeChannel) {
+    activeChannel = ch;
+    lastChannelMs = now;
+    return true;
+  }
+  return false;
+}
+
+void handleOptions() { sendCors(); server.send(204, "text/plain", ""); }
+
+void handleStatus() {
+  sendCors();
+  String ch = reqChannel();
+  if (millis() - lastChannelMs > LEASE_MS) activeChannel = ch;
+  String ip = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : "0.0.0.0";
+  server.send(200, "application/json",
+    "{\"device\":\"" + String(DEVICE_NAME) + "\",\"channel\":\"" + activeChannel + "\",\"ip\":\"" + ip + "\"}");
+}
+
+void handleFrame() {
+  sendCors();
+  String ch = reqChannel();
+  if (!checkChannel(ch)) { server.send(409, "application/json", "{\"error\":\"busy\"}"); return; }
+
+  WiFiClient& client = server.client();
+  size_t len = server.header("Content-Length").toInt();
+  size_t got = 0;
+  unsigned long t0 = millis();
+  if (len == FRAME_BYTES) {
+    while (got < FRAME_BYTES && (millis() - t0) < 1500) {
+      if (client.available()) got += client.readBytes((char*)(frameBuf + got), FRAME_BYTES - got);
+      else delay(1);
     }
+  }
+  if (got != FRAME_BYTES) { server.send(400, "application/json", "{\"error\":\"size\"}"); return; }
+  hudFrameActive = true;
+  drawPortraitBuffer(frameBuf);
+  server.send(200, "application/json", "{\"ok\":true}");
+}
 
-    async function searchDevices() {
-      setStatus("Searching ESP32...");
-      const list = new Set(["http://esp32.local"]);
-      const cur = getHost();
-      if (cur) list.add(cur);
-      const m = cur.match(/(\d{1,3}(?:\.\d{1,3}){2})\.(\d{1,3})/);
-      if (m) for (let i = 1; i <= 254; i++) list.add(`http://${m[1]}.${i}`);
-      const found = [];
-      const arr = [...list];
-      for (let i = 0; i < arr.length; i += 24) {
-        const res = await Promise.all(arr.slice(i, i + 24).map((u) => probeHost(u)));
-        for (const r of res) if (r) found.push(r);
-        if (found.length && i >= 24) break;
-      }
-      deviceListEl.innerHTML = "";
-      if (!found.length) {
-        deviceListEl.innerHTML = `<div class="status">No ESP32 found. Check Wi-Fi or IP.</div>`;
-        return;
-      }
-      for (const d of found) {
-        const row = document.createElement("div");
-        row.className = "dev";
-        row.innerHTML = `<span><b>${d.name}</b><br><small style="color:var(--muted)">${d.base} · ${d.ch}</small></span>`;
-        const b = document.createElement("button");
-        b.textContent = "Use";
-        b.onclick = () => {
-          espUrlEl.value = d.base;
-          localStorage.setItem("hud_host", d.base);
-          connectSse();
-          setStatus(`Connected to ${d.base} (${getCh()})`);
-        };
-        row.appendChild(b);
-        deviceListEl.appendChild(row);
-      }
-      setStatus(`Found ${found.length} device(s).`);
+void handleEvents() {
+  String ch = reqChannel();
+  if (!checkChannel(ch)) { sendCors(); server.send(409, "text/plain", "busy"); return; }
+  WiFiClient c = server.client();
+  c.print("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: *\r\n\r\n");
+  c.flush();
+  sseClient = c;
+  sseConnected = true;
+}
+
+void pollKnob() {
+  unsigned long now = millis();
+  bool r = digitalRead(ENC_SW_PIN);
+  if (r != lastBtn && (now - dbMs) > 35) {
+    dbMs = now; lastBtn = r;
+    if (r == LOW) {
+      if (!waitingTap) { waitingTap = true; tap1Ms = now; }
+      else if ((now - tap1Ms) <= 320) { waitingTap = false; pendingEv = EV_DOUBLE; }
     }
+  }
+  if (waitingTap && (now - tap1Ms) > 320) { waitingTap = false; pendingEv = EV_SINGLE; }
+}
 
-    function connectSse() {
-      if (sse) { sse.close(); sse = null; }
-      const base = getHost();
-      if (!base || typeof EventSource === "undefined") return;
-      try {
-        sse = new EventSource(`${base}/events?ch=${encodeURIComponent(getCh())}`);
-        sse.addEventListener("knob_single", () => { hdgOffset = norm(-rawHdg); renderHud(); });
-        sse.addEventListener("knob_double", () => { viewIdx = (viewIdx + 1) % VIEWS.length; renderHud(); });
-      } catch (_) {}
+void startWifi() {
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  wifiConnecting = true;
+  wifiConnectStartMs = millis();
+  lastRetryMs = millis();
+  mdnsStarted = false;
+  if (!hudFrameActive) drawStatus("WIFI JOIN", WIFI_SSID, "WAIT...");
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(250);
+  pinMode(ENC_SW_PIN, INPUT_PULLUP);
+  prefs.begin("scout_hud", false);
+  activeChannel = prefs.getString("ch", "CH-01");
+  initOled();
+
+  const char* keys[] = {"X-Hud-Channel", "Content-Length"};
+  server.collectHeaders(keys, 2);
+  for (auto p : {"/status", "/frame", "/events"}) server.on(p, HTTP_OPTIONS, handleOptions);
+  server.on("/status", HTTP_GET,  handleStatus);
+  server.on("/frame",  HTTP_POST, handleFrame);
+  server.on("/events", HTTP_GET,  handleEvents);
+  server.begin();
+
+  startWifi();
+}
+
+void loop() {
+  pollKnob();
+
+  if (WiFi.status() == WL_CONNECTED) {
+    if (wifiConnecting) {
+      wifiConnecting = false;
+      String ip = WiFi.localIP().toString();
+      if (!mdnsStarted && MDNS.begin(MDNS_NAME)) { MDNS.addService("http", "tcp", 80); mdnsStarted = true; }
+      if (!hudFrameActive) drawStatus("HUD READY", ip, activeChannel);
     }
-
-    function onOrient(e) {
-      if (typeof e.webkitCompassHeading === "number") rawHdg = norm(e.webkitCompassHeading);
-      else if (typeof e.alpha === "number") rawHdg = norm(360 - e.alpha);
-      if (typeof e.gamma === "number") leanDeg = e.gamma;
-      renderHud();
+  } else {
+    wifiConnecting = true;
+    unsigned long now = millis();
+    if (now - wifiConnectStartMs > 15000 && (now - lastRetryMs) > 10000) {
+      lastRetryMs = now;
+      if (!hudFrameActive) drawStatus("RETRY WIFI", WIFI_SSID, activeChannel);
+      WiFi.begin(WIFI_SSID, WIFI_PASS);
     }
+  }
 
-    async function startMap() {
-      const dest = parseMaps(gmapsUrlEl.value);
-      if (!dest) return setStatus("Paste a Google Maps link with coordinates.");
-      destPos = dest;
-      if (typeof DeviceOrientationEvent?.requestPermission === "function") {
-        await DeviceOrientationEvent.requestPermission().catch(() => {});
-      }
-      localStorage.setItem("hud_host", getHost());
-      connectSse();
-      window.addEventListener("deviceorientation", onOrient, true);
-      watchId = navigator.geolocation?.watchPosition((p) => {
-        const next = { lat: p.coords.latitude, lon: p.coords.longitude };
-        if (!lastStepPos || haversine(lastStepPos, next) >= MIN_STEP_M) {
-          if (lastStepPos) { swActive = true; lastMove = Date.now(); }
-          lastStepPos = curPos = next;
-        }
-        renderHud();
-      }, (e) => setStatus(`GPS: ${e.message}`), { enableHighAccuracy: true, maximumAge: 500 });
+  if (pendingEv != EV_NONE) {
+    const char* ev = (pendingEv == EV_DOUBLE) ? "knob_double" : "knob_single";
+    pendingEv = EV_NONE;
+    if (sseConnected && sseClient && sseClient.connected()) {
+      sseClient.print("event: "); sseClient.print(ev); sseClient.print("\ndata: 1\n\n");
+      sseClient.flush();
+    } else sseConnected = false;
+  }
 
-      lastTick = Date.now();
-      timerId = setInterval(() => {
-        const now = Date.now();
-        if (swActive && now - lastMove > 4000) swActive = false;
-        if (swActive) swMs += now - lastTick;
-        lastTick = now;
-        renderHud();
-        pushFrame();
-      }, 250);
-
-      running = true;
-      toggleMapBtn.textContent = "Stop Map";
-      toggleMapBtn.classList.add("stop");
-      setStatus(`Map live on ${getCh()} (${VIEWS[viewIdx]})`);
-    }
-
-    function stopMap() {
-      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-      if (timerId !== null) clearInterval(timerId);
-      if (sse) { sse.close(); sse = null; }
-      window.removeEventListener("deviceorientation", onOrient, true);
-      watchId = timerId = null;
-      running = swActive = false;
-      toggleMapBtn.textContent = "Start Map";
-      toggleMapBtn.classList.remove("stop");
-      renderHud();
-      pushFrame();
-      setStatus("Map stopped.");
-    }
-
-    searchBtn.onclick = searchDevices;
-    channelEl.onchange = () => { localStorage.setItem("hud_ch", getCh()); connectSse(); renderHud(); };
-    espUrlEl.onchange = () => localStorage.setItem("hud_host", getHost());
-    toggleMapBtn.onclick = () => (running ? stopMap() : startMap());
-    viewBtn.onclick = () => { viewIdx = (viewIdx + 1) % VIEWS.length; renderHud(); };
-    zeroBtn.onclick = () => { hdgOffset = norm(-rawHdg); renderHud(); };
-    testBtn.onclick = async () => { renderHud(); await pushFrame(); setStatus(`Sent frame on ${getCh()}.`); };
-    gmapsUrlEl.oninput = () => { const p = parseMaps(gmapsUrlEl.value); if (p) { destPos = p; renderHud(); } };
-
-    renderHud();
-  </script>
-</body>
-</html>
+  server.handleClient();
+  if (sseConnected && (!sseClient || !sseClient.connected())) sseConnected = false;
+}
