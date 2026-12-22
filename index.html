@@ -78,16 +78,16 @@
 
     <section class="card">
       <label>
-        ESP32 IP / Host
-        <input id="espUrl" type="url" value="http://esp32.local" />
+        ESP32 Hotspot IP (from OLED)
+        <input id="espUrl" type="text" placeholder="http://172.20.10.x" value="http://172.20.10.2" />
       </label>
       <div class="row">
         <label style="flex:1;">
-          Channel
+          Channel (Synced w/ ESP32)
           <select id="channelSelect"></select>
         </label>
         <div style="display:flex;align-items:flex-end;">
-          <button id="sendBtn" class="sec" type="button">Send Frame</button>
+          <button id="testConnBtn" class="sec" type="button">Ping</button>
         </div>
       </div>
       <label>
@@ -96,9 +96,9 @@
       </label>
       <div class="row">
         <button id="startBtn" type="button">Start Nav</button>
-        <button id="zeroBtn" class="sec" type="button">Zero Hdg</button>
+        <button id="sendBtn" class="sec" type="button">Send Frame</button>
       </div>
-      <div id="status" class="status">Ready (path-only mode).</div>
+      <div id="status" class="status">Hotspot: 13rrr · Ready.</div>
     </section>
   </main>
 
@@ -110,8 +110,8 @@
     const espUrlEl = document.getElementById("espUrl");
     const channelEl = document.getElementById("channelSelect");
     const destEl = document.getElementById("destInput");
+    const testConnBtn = document.getElementById("testConnBtn");
     const startBtn = document.getElementById("startBtn");
-    const zeroBtn = document.getElementById("zeroBtn");
     const sendBtn = document.getElementById("sendBtn");
     const statusEl = document.getElementById("status");
 
@@ -122,7 +122,7 @@
       channelEl.appendChild(o);
     }
     channelEl.value = localStorage.getItem("scout_ch") || "CH-01";
-    espUrlEl.value = localStorage.getItem("scout_host") || "http://esp32.local";
+    espUrlEl.value = localStorage.getItem("scout_host") || "http://172.20.10.2";
 
     let running = false, watchId = null, loopId = null, sse = null;
     let curPos = null, destPos = null, routePts = [];
@@ -132,8 +132,12 @@
     const norm = (d) => ((d % 360) + 360) % 360;
     const signed = (d) => { const n = norm(d); return n > 180 ? n - 360 : n; };
     const setStatus = (m) => { statusEl.textContent = m; };
-    const getHost = () => espUrlEl.value.trim().replace(/\/+$/, "");
     const getCh = () => channelEl.value;
+    const getHost = () => {
+      let v = espUrlEl.value.trim().replace(/\/+$/, "");
+      if (v && !/^https?:\/\//i.test(v)) v = "http://" + v;
+      return v;
+    };
 
     function haversine(a, b) {
       const R = 6371000, r = (x) => (x * Math.PI) / 180;
@@ -201,7 +205,6 @@
       ctx.fillStyle = "#000";
       ctx.fillRect(0, 0, W, H);
 
-      // Top turn header (SCOUT style)
       let turnDeg = 0;
       if (nextManoeuvre.includes("LEFT")) turnDeg = -90;
       else if (nextManoeuvre.includes("RIGHT")) turnDeg = 90;
@@ -213,7 +216,6 @@
 
       ctx.fillStyle = "#fff";
       ctx.fillRect(0, 0, W, 32);
-      ctx.fillStyle = "#000";
       drawArrowIcon(12, 16, turnDeg, 7);
       ctx.save();
       ctx.fillStyle = "#000";
@@ -227,7 +229,6 @@
       ctx.font = "8px monospace";
       ctx.fillText(nextRoad.slice(0, 11), 2, 32);
 
-      // Path-only map viewport (no grid, no buildings)
       const mapTop = 36, mapBot = 108, mapMidY = (mapTop + mapBot) / 2, mapMidX = W / 2;
       ctx.save();
       ctx.beginPath();
@@ -237,8 +238,7 @@
       if (curPos && routePts.length > 1) {
         const cosLat = Math.cos((curPos.lat * Math.PI) / 180);
         const radHdg = (-hdg * Math.PI) / 180;
-        const scale = 0.045; // px per meter
-
+        const scale = 0.045;
         ctx.strokeStyle = "#fff";
         ctx.lineWidth = 2.4;
         ctx.beginPath();
@@ -254,7 +254,6 @@
         ctx.stroke();
       }
 
-      // Rider marker
       ctx.fillStyle = "#000";
       ctx.beginPath(); ctx.arc(mapMidX, mapMidY, 6, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = "#fff";
@@ -268,7 +267,6 @@
       ctx.fill();
       ctx.restore();
 
-      // Bottom status/speed bar
       ctx.fillStyle = "#fff";
       ctx.fillRect(0, 109, W, 19);
       ctx.fillStyle = "#000";
@@ -311,15 +309,55 @@
       }
     }
 
+    async function syncChannelToEsp(ch) {
+      const base = getHost();
+      if (!base) return;
+      try {
+        await fetch(`${base}/channel?ch=${encodeURIComponent(ch)}`, { method: "POST" });
+      } catch (_) {}
+    }
+
     function connectSse() {
       if (sse) { sse.close(); sse = null; }
       const base = getHost();
       if (!base || typeof EventSource === "undefined") return;
       try {
         sse = new EventSource(`${base}/events?ch=${encodeURIComponent(getCh())}`);
-        sse.addEventListener("knob_single", () => { hdgOffset = norm(-rawHdg); renderHud(); });
+        sse.addEventListener("channel", (ev) => {
+          if (ev.data && channelEl.querySelector(`option[value="${ev.data}"]`)) {
+            channelEl.value = ev.data;
+            localStorage.setItem("scout_ch", ev.data);
+            renderHud();
+            setStatus(`ESP32 switched to ${ev.data}`);
+          }
+        });
         sse.addEventListener("knob_double", () => { fetchRoute(); });
       } catch (_) {}
+    }
+
+    async function pingEsp() {
+      const base = getHost();
+      if (!base) return setStatus("Enter ESP32 IP first.");
+      localStorage.setItem("scout_host", base);
+      if (location.protocol === "https:" && base.startsWith("http://")) {
+        setStatus("Browser may block http:// from https:// GitHub Pages. Allow Local Network in Chrome/Safari or use a local HTTP server.");
+      }
+      try {
+        const r = await fetch(`${base}/status`, { cache: "no-store" });
+        const j = await r.json();
+        connected = true;
+        if (j.channel) {
+          channelEl.value = j.channel;
+          localStorage.setItem("scout_ch", j.channel);
+        }
+        connectSse();
+        renderHud();
+        setStatus(`Connected ${j.ip} (${j.channel}, RSSI ${j.rssi})`);
+      } catch (e) {
+        connected = false;
+        renderHud();
+        setStatus(`Ping failed (${base}). Confirm phone is on 13rrr & IP matches OLED.`);
+      }
     }
 
     function onOrient(e) {
@@ -333,13 +371,11 @@
       if (!destPos) return setStatus("Enter destination coordinates or Maps URL.");
       localStorage.setItem("scout_host", getHost());
       localStorage.setItem("scout_ch", getCh());
-
       if (typeof DeviceOrientationEvent?.requestPermission === "function") {
         await DeviceOrientationEvent.requestPermission().catch(() => {});
       }
       window.addEventListener("deviceorientation", onOrient, true);
       connectSse();
-
       watchId = navigator.geolocation?.watchPosition((p) => {
         const first = !curPos;
         curPos = { lat: p.coords.latitude, lon: p.coords.longitude };
@@ -349,7 +385,6 @@
 
       setInterval(() => { if (running && curPos && destPos) fetchRoute(); }, 12000);
       loopId = setInterval(() => { renderHud(); pushFrame(); }, 300);
-
       running = true;
       startBtn.textContent = "Stop Nav";
       startBtn.classList.add("stop");
@@ -369,10 +404,16 @@
       setStatus("Nav stopped.");
     }
 
+    testConnBtn.onclick = pingEsp;
+    espUrlEl.onchange = () => localStorage.setItem("scout_host", getHost());
+    channelEl.onchange = async () => {
+      localStorage.setItem("scout_ch", getCh());
+      await syncChannelToEsp(getCh());
+      connectSse();
+      renderHud();
+    };
     startBtn.onclick = () => (running ? stopNav() : startNav());
-    zeroBtn.onclick = () => { hdgOffset = norm(-rawHdg); renderHud(); };
     sendBtn.onclick = async () => { renderHud(); await pushFrame(); setStatus(connected ? "Frame sent." : "Send failed."); };
-    channelEl.onchange = () => { localStorage.setItem("scout_ch", getCh()); connectSse(); renderHud(); };
 
     renderHud();
   </script>
