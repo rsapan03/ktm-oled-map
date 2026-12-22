@@ -78,6 +78,11 @@
     <section class="card">
       <div class="title">Mint Nav Zero</div>
       <div class="shell"><canvas id="hudCanvas" width="64" height="128"></canvas></div>
+      <div class="row">
+        <button id="zoomOutBtn" class="sec" type="button">Zoom -</button>
+        <button id="recenterBtn" class="sec" type="button">Recenter</button>
+        <button id="zoomInBtn" class="sec" type="button">Zoom +</button>
+      </div>
     </section>
 
     <section class="card">
@@ -120,6 +125,9 @@
     const pingBtn = document.getElementById("pingBtn");
     const startBtn = document.getElementById("startBtn");
     const sendBtn = document.getElementById("sendBtn");
+    const zoomOutBtn = document.getElementById("zoomOutBtn");
+    const zoomInBtn = document.getElementById("zoomInBtn");
+    const recenterBtn = document.getElementById("recenterBtn");
     const statusEl = document.getElementById("status");
     const directLinkEl = document.getElementById("directStatusLink");
 
@@ -129,6 +137,7 @@
     let running = false, watchId = null, loopId = null, sse = null;
     let curPos = null, destPos = null, routePts = [], steps = [];
     let compassHdg = 0, gpsCourse = null, hdgOffset = 0, connected = false;
+    let zoomStep = Number(localStorage.getItem("mnz_zoom") || 0);
     let lastRouteFetchMs = 0, lastQuantizedDist = null;
     let nextDistM = 0, maneuverType = "straight", maneuverMod = "";
 
@@ -290,7 +299,7 @@
       if (curPos && routePts.length > 1) {
         const cosLat = Math.cos((curPos.lat * Math.PI) / 180);
         const rad = (-hdg * Math.PI) / 180;
-        const scale = 0.14;
+        const scale = 0.14 * Math.pow(1.45, zoomStep);
 
         ctx.strokeStyle = "#fff";
         ctx.lineWidth = 3;
@@ -329,7 +338,8 @@
       ctx.font = "bold 8px monospace";
       const clock = new Date().toTimeString().slice(0, 5);
       ctx.fillText(connected ? "TX" : "NO", 2, 125);
-      ctx.fillText(clock, 34, 125);
+      ctx.fillText(`Z${zoomStep >= 0 ? "+" : ""}${zoomStep}`, 18, 125);
+      ctx.fillText(clock, 38, 125);
     }
 
     function packFrame() {
@@ -338,161 +348,4 @@
       for (let page = 0; page < H / 8; page++) {
         for (let x = 0; x < W; x++) {
           let b = 0;
-          for (let bit = 0; bit < 8; bit++) {
-            const i = ((page * 8 + bit) * W + x) * 4;
-            if ((data[i] + data[i + 1] + data[i + 2]) / 3 >= 96) b |= (1 << bit);
-          }
-          out[page * W + x] = b;
-        }
-      }
-      return out;
-    }
-
-    async function pushFrame(forceStatus = false) {
-      const base = getHost();
-      if (!base) return;
-      const id = getDeviceId();
-      try {
-        const r = await fetch(`${base}/frame?id=${encodeURIComponent(id)}`, {
-          method: "POST",
-          mode: "cors",
-          headers: { "Content-Type": "text/plain;charset=UTF-8" },
-          body: packFrame()
-        });
-        connected = r.ok;
-        if (!r.ok && forceStatus) {
-          const txt = await r.text().catch(() => "");
-          setStatus(`ESP rejected (${r.status}): ${txt}`);
-        }
-      } catch (e) {
-        connected = false;
-        if (forceStatus) {
-          const mixed = location.protocol === "https:" && base.startsWith("http://");
-          setStatus(
-            mixed
-              ? "Blocked by browser (HTTPS -> HTTP local IP). Allow local network/Shields or open /status."
-              : `Send failed: ${e.message || "unreachable"}`
-          );
-        }
-      }
-    }
-
-    function connectSse() {
-      if (sse) { sse.close(); sse = null; }
-      const base = getHost();
-      if (!base || typeof EventSource === "undefined") return;
-      try {
-        sse = new EventSource(`${base}/events?id=${encodeURIComponent(getDeviceId())}`);
-        sse.addEventListener("knob_double", () => { fetchRoute(true); });
-      } catch (_) {}
-    }
-
-    function onOrient(e) {
-      if (typeof e.webkitCompassHeading === "number") compassHdg = norm(e.webkitCompassHeading);
-      else if (typeof e.alpha === "number") compassHdg = norm(360 - e.alpha);
-      renderHud();
-    }
-
-    async function pairDevice() {
-      const base = getHost();
-      const id = getDeviceId();
-      if (!base) return setStatus("Enter ESP32 IP first.");
-      localStorage.setItem("mnz_host", base);
-      localStorage.setItem("mnz_id", id);
-      syncDirectLink();
-      try {
-        const r = await fetch(`${base}/status?id=${encodeURIComponent(id)}`, { mode: "cors", cache: "no-store" });
-        const j = await r.json();
-        if (j.deviceId && j.deviceId !== id) {
-          connected = false;
-          setStatus(`ID mismatch: OLED is ${j.deviceId}`);
-          return;
-        }
-        connected = true;
-        connectSse();
-        renderHud();
-        await pushFrame(true);
-        setStatus(`Paired ${j.deviceId} @ ${j.ip}`);
-      } catch (e) {
-        connected = false;
-        const mixed = location.protocol === "https:" && base.startsWith("http://");
-        setStatus(
-          mixed
-            ? "Pair blocked (HTTPS -> HTTP local IP). Check Brave Shields / Local Network."
-            : `Pair failed: ${e.message || "unreachable"}`
-        );
-      }
-    }
-
-    async function startNav() {
-      destPos = parseDest(destEl.value);
-      if (!destPos) return setStatus("Enter lat,lon or Google Maps URL.");
-      localStorage.setItem("mnz_host", getHost());
-      localStorage.setItem("mnz_id", getDeviceId());
-      syncDirectLink();
-
-      if (typeof DeviceOrientationEvent?.requestPermission === "function") {
-        await DeviceOrientationEvent.requestPermission().catch(() => {});
-      }
-      window.addEventListener("deviceorientation", onOrient, true);
-      connectSse();
-
-      watchId = navigator.geolocation?.watchPosition((p) => {
-        curPos = { lat: p.coords.latitude, lon: p.coords.longitude };
-        if (typeof p.coords.heading === "number" && !Number.isNaN(p.coords.heading) && (p.coords.speed || 0) > 1.2) {
-          gpsCourse = norm(p.coords.heading);
-        }
-        fetchRoute(false);
-        const q = Math.round(haversine(curPos, destPos) / 5) * 5;
-        if (q !== lastQuantizedDist) {
-          lastQuantizedDist = q;
-          renderHud();
-          pushFrame(false);
-        }
-      }, (e) => {
-        setStatus(`GPS: ${e.message} (enable Location in Brave)`);
-        renderHud();
-        pushFrame(true);
-      }, { enableHighAccuracy: true, maximumAge: 500 });
-
-      loopId = setInterval(() => {
-        renderHud();
-        pushFrame(false);
-      }, 450);
-
-      running = true;
-      startBtn.textContent = "Stop Nav";
-      startBtn.classList.add("stop");
-      renderHud();
-      pushFrame(true);
-    }
-
-    function stopNav() {
-      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-      if (loopId !== null) clearInterval(loopId);
-      if (sse) { sse.close(); sse = null; }
-      window.removeEventListener("deviceorientation", onOrient, true);
-      running = false;
-      startBtn.textContent = "Start Nav";
-      startBtn.classList.remove("stop");
-      renderHud();
-      pushFrame(false);
-      setStatus("Nav stopped.");
-    }
-
-    pingBtn.onclick = pairDevice;
-    espUrlEl.onchange = () => { localStorage.setItem("mnz_host", getHost()); syncDirectLink(); };
-    deviceIdEl.onchange = () => { localStorage.setItem("mnz_id", getDeviceId()); connectSse(); };
-    startBtn.onclick = () => (running ? stopNav() : startNav());
-    sendBtn.onclick = async () => {
-      destPos = parseDest(destEl.value) || destPos;
-      renderHud();
-      await pushFrame(true);
-      if (connected) setStatus(`Sent frame to ${getDeviceId()}`);
-    };
-
-    syncDirectLink();
-    renderHud();
-  </script>
-</body>
-</html>
+          for (let bit = 0; bit
