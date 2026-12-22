@@ -107,7 +107,7 @@
         <button id="startBtn" type="button">Start Nav</button>
         <button id="sendBtn" class="sec" type="button">Send Frame</button>
       </div>
-      <div id="status" class="status">Ready · 5m countdown · Path-only</div>
+      <div id="status" class="status">Ready · 5m countdown · Outlined branches</div>
       <div class="hint">
         If Brave blocks HTTPS → HTTP: <a id="directStatusLink" href="http://10.225.89.92/status" target="_blank" rel="noopener">open /status directly</a>
       </div>
@@ -146,8 +146,9 @@
     } catch (_) {}
 
     let running = false, watchId = null, loopId = null, routeTimerId = null, sse = null;
-    let curPos = null, destPos = null, routePts = [], steps = [];
+    let curPos = null, destPos = null, routePts = [], branchSegs = [], steps = [];
     let compassHdg = 0, gpsCourse = null, hdgOffset = 0, connected = false;
+    let panX = 0, panY = 0;
     let zoomStep = 0;
     try { zoomStep = Number(localStorage.getItem("mnz_zoom") || 0) || 0; } catch (_) {}
     let lastRouteFetchMs = 0, lastQuantizedDist = null;
@@ -180,6 +181,16 @@
       const x = Math.cos(r(a.lat)) * Math.sin(r(b.lat)) -
         Math.sin(r(a.lat)) * Math.cos(r(b.lat)) * Math.cos(r(b.lon - a.lon));
       return norm(d(Math.atan2(y, x)));
+    }
+
+    function offsetLatLon(pt, bearingDeg, distM) {
+      const R = 6371000;
+      const br = (bearingDeg * Math.PI) / 180;
+      const lat1 = (pt.lat * Math.PI) / 180;
+      const lon1 = (pt.lon * Math.PI) / 180;
+      const lat2 = Math.asin(Math.sin(lat1) * Math.cos(distM / R) + Math.cos(lat1) * Math.sin(distM / R) * Math.cos(br));
+      const lon2 = lon1 + Math.atan2(Math.sin(br) * Math.sin(distM / R) * Math.cos(lat1), Math.cos(distM / R) - Math.sin(lat1) * Math.sin(lat2));
+      return { lat: (lat2 * 180) / Math.PI, lon: (lon2 * 180) / Math.PI };
     }
 
     function parseDest(v) {
@@ -238,12 +249,34 @@
       }
     }
 
+    function buildBranchesFromSteps(legSteps) {
+      const segs = [];
+      for (const st of legSteps || []) {
+        const loc = st.maneuver?.location;
+        if (!Array.isArray(loc) || loc.length < 2) continue;
+        const origin = { lat: loc[1], lon: loc[0] };
+        const brIn = typeof st.maneuver?.bearing_before === "number" ? st.maneuver.bearing_before : 0;
+        const brOut = typeof st.maneuver?.bearing_after === "number" ? st.maneuver.bearing_after : 90;
+        const candidates = [norm(brIn + 90), norm(brIn - 90), norm(brOut + 180)];
+        for (const b of candidates) {
+          if (Math.abs(signed(b - brOut)) < 22 || Math.abs(signed(b - brIn)) < 22) continue;
+          segs.push([origin, offsetLatLon(origin, b, 65)]);
+        }
+      }
+      return segs;
+    }
+
     async function fetchRoute(force = false) {
       if (!curPos || !destPos) return;
       const now = Date.now();
       if (!force && now - lastRouteFetchMs < 8000) return;
       lastRouteFetchMs = now;
       routePts = [curPos, destPos];
+      const baseBr = bearing(curPos, destPos);
+      branchSegs = [
+        [curPos, offsetLatLon(curPos, norm(baseBr + 90), 55)],
+        [curPos, offsetLatLon(curPos, norm(baseBr - 90), 55)]
+      ];
       updateStepProgress();
       try {
         const url = `https://router.project-osrm.org/route/v1/driving/${curPos.lon},${curPos.lat};${destPos.lon},${destPos.lat}?overview=full&geometries=geojson&steps=true`;
@@ -254,6 +287,8 @@
         if (!r) return;
         routePts = r.geometry.coordinates.map(([lon, lat]) => ({ lat, lon }));
         steps = (r.legs?.[0]?.steps || []).slice();
+        const parsedBranches = buildBranchesFromSteps(steps);
+        if (parsedBranches.length) branchSegs = parsedBranches;
         updateStepProgress();
       } catch (_) {}
     }
@@ -264,26 +299,34 @@
       ctx.rotate((angleDeg * Math.PI) / 180);
       ctx.strokeStyle = "#000";
       ctx.fillStyle = "#000";
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.8;
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       ctx.beginPath();
       if (Math.abs(angleDeg) > 150) {
-        ctx.arc(0, 1, 5, Math.PI, 0, false);
-        ctx.lineTo(5, 7);
-        ctx.moveTo(-5, 1);
-        ctx.lineTo(-8, -3);
-        ctx.moveTo(-5, 1);
-        ctx.lineTo(-2, -3);
+        ctx.arc(0, 1, 5.5, Math.PI, 0, false);
+        ctx.lineTo(5.5, 8);
+        ctx.moveTo(-5.5, 1);
+        ctx.lineTo(-9, -3.5);
+        ctx.moveTo(-5.5, 1);
+        ctx.lineTo(-2, -3.5);
       } else {
-        ctx.moveTo(0, 7);
-        ctx.lineTo(0, -6);
-        ctx.moveTo(-5, -1);
-        ctx.lineTo(0, -6);
-        ctx.lineTo(5, -1);
+        ctx.moveTo(0, 8);
+        ctx.lineTo(0, -7.5);
+        ctx.moveTo(-6, -1.5);
+        ctx.lineTo(0, -7.5);
+        ctx.lineTo(6, -1.5);
       }
       ctx.stroke();
       ctx.restore();
+    }
+
+    function projectPt(pt, origin, cosLat, rad, scale, cx, cy) {
+      const dx = (pt.lon - origin.lon) * 111320 * cosLat;
+      const dy = -(pt.lat - origin.lat) * 110540;
+      const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
+      const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
+      return [cx + rx * scale + panX, cy + ry * scale + panY];
     }
 
     function renderHud() {
@@ -306,34 +349,83 @@
         ctx.fillText(distText, 24, 15);
 
         const mapTop = 23, mapBot = 116;
-        const cx = W / 2, cy = 82;
+        const cx = W / 2, cy = 84;
         ctx.save();
         ctx.beginPath();
         ctx.rect(0, mapTop, W, mapBot - mapTop);
         ctx.clip();
 
-        if (curPos && routePts.length > 1) {
+        if (curPos) {
           const cosLat = Math.cos((curPos.lat * Math.PI) / 180);
           const rad = (-hdg * Math.PI) / 180;
           const scale = 0.14 * Math.pow(1.45, zoomStep);
 
-          ctx.strokeStyle = "#fff";
-          ctx.lineWidth = 3;
-          ctx.lineCap = "round";
-          ctx.lineJoin = "round";
-          ctx.beginPath();
-          let started = false;
-          for (const p of routePts) {
-            const dx = (p.lon - curPos.lon) * 111320 * cosLat;
-            const dy = -(p.lat - curPos.lat) * 110540;
-            const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
-            const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
-            const sx = cx + rx * scale;
-            const sy = cy + ry * scale;
-            if (!started) { ctx.moveTo(sx, sy); started = true; }
-            else ctx.lineTo(sx, sy);
+          // 1. Outlined connected roads / branches
+          if (branchSegs.length) {
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            ctx.strokeStyle = "#000";
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            for (const [a, b] of branchSegs) {
+              const [x1, y1] = projectPt(a, curPos, cosLat, rad, scale, cx, cy);
+              const [x2, y2] = projectPt(b, curPos, cosLat, rad, scale, cx, cy);
+              ctx.moveTo(x1, y1);
+              ctx.lineTo(x2, y2);
+            }
+            ctx.stroke();
+
+            ctx.strokeStyle = "#9ca3af";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            for (const [a, b] of branchSegs) {
+              const [x1, y1] = projectPt(a, curPos, cosLat, rad, scale, cx, cy);
+              const [x2, y2] = projectPt(b, curPos, cosLat, rad, scale, cx, cy);
+              ctx.moveTo(x1, y1);
+              ctx.lineTo(x2, y2);
+            }
+            ctx.stroke();
           }
-          ctx.stroke();
+
+          // 2. Outlined + glowing main destination path
+          if (routePts.length > 1) {
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+
+            // Outer dark outline so path stays crisp over branches
+            ctx.strokeStyle = "#000";
+            ctx.lineWidth = 7.5;
+            ctx.beginPath();
+            routePts.forEach((p, idx) => {
+              const [sx, sy] = projectPt(p, curPos, cosLat, rad, scale, cx, cy);
+              if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+            });
+            ctx.stroke();
+
+            // Glow halo
+            ctx.save();
+            ctx.shadowColor = "#ffffff";
+            ctx.shadowBlur = 9;
+            ctx.strokeStyle = "#e5e7eb";
+            ctx.lineWidth = 4.5;
+            ctx.beginPath();
+            routePts.forEach((p, idx) => {
+              const [sx, sy] = projectPt(p, curPos, cosLat, rad, scale, cx, cy);
+              if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+            });
+            ctx.stroke();
+            ctx.restore();
+
+            // Bright white core
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 2.6;
+            ctx.beginPath();
+            routePts.forEach((p, idx) => {
+              const [sx, sy] = projectPt(p, curPos, cosLat, rad, scale, cx, cy);
+              if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+            });
+            ctx.stroke();
+          }
         } else if (destPos) {
           ctx.strokeStyle = "#fff";
           ctx.setLineDash([3, 3]);
@@ -344,14 +436,23 @@
           ctx.setLineDash([]);
         }
 
+        // 3. Bigger outlined rider chevron
+        const rcx = cx + panX, rcy = cy + panY;
         ctx.fillStyle = "#000";
-        ctx.beginPath(); ctx.arc(cx, cy, 6.5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(rcx, rcy - 10.5);
+        ctx.lineTo(rcx + 9, rcy + 8.5);
+        ctx.lineTo(rcx, rcy + 4);
+        ctx.lineTo(rcx - 9, rcy + 8.5);
+        ctx.closePath();
+        ctx.fill();
+
         ctx.fillStyle = "#fff";
         ctx.beginPath();
-        ctx.moveTo(cx, cy - 5.5);
-        ctx.lineTo(cx + 4.5, cy + 4.5);
-        ctx.lineTo(cx, cy + 1.8);
-        ctx.lineTo(cx - 4.5, cy + 4.5);
+        ctx.moveTo(rcx, rcy - 8);
+        ctx.lineTo(rcx + 6.5, rcy + 6.5);
+        ctx.lineTo(rcx, rcy + 2.8);
+        ctx.lineTo(rcx - 6.5, rcy + 6.5);
         ctx.closePath();
         ctx.fill();
         ctx.restore();
@@ -428,13 +529,34 @@
       setStatus(`Zoom Z${zoomStep >= 0 ? "+" : ""}${zoomStep}`);
     }
 
-    function recenterMap() {
+    async function recenterMap() {
       hdgOffset = 0;
+      gpsCourse = null;
+      panX = 0;
+      panY = 0;
       lastQuantizedDist = null;
-      fetchRoute(true);
+      destPos = parseDest(destEl.value) || destPos;
+
+      if (navigator.geolocation) {
+        await new Promise((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            (p) => {
+              curPos = { lat: p.coords.latitude, lon: p.coords.longitude };
+              if (typeof p.coords.heading === "number" && !Number.isNaN(p.coords.heading) && (p.coords.speed || 0) > 1.2) {
+                gpsCourse = norm(p.coords.heading);
+              }
+              resolve();
+            },
+            () => resolve(),
+            { enableHighAccuracy: true, maximumAge: 0, timeout: 4000 }
+          );
+        });
+      }
+
+      await fetchRoute(true);
       renderHud();
-      pushFrame(true);
-      setStatus("Recentered on route.");
+      await pushFrame(true);
+      setStatus("Recentered on rider & route.");
     }
 
     function connectSse() {
