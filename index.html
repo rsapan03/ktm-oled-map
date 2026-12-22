@@ -1,4 +1,391 @@
-          // 1. Outlined side-road branches (casing + hollow center)
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mint Nav Zero</title>
+  <style>
+    :root {
+      --bg: #050709;
+      --panel: #0e1318;
+      --accent: #f97316;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --border: #232b34;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: var(--bg);
+      color: var(--text);
+      padding: 12px;
+    }
+    .app { max-width: 420px; margin: 0 auto; display: grid; gap: 10px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      display: grid;
+      gap: 8px;
+    }
+    .title { font-size: 13px; font-weight: 700; letter-spacing: 0.04em; }
+    .shell {
+      margin: 0 auto;
+      width: 204px;
+      aspect-ratio: 64 / 128;
+      background: #000;
+      border: 2px solid #2c3540;
+      border-radius: 18px;
+      padding: 6px;
+      display: grid;
+    }
+    canvas#hudCanvas { width: 100%; height: 100%; image-rendering: pixelated; background: #000; }
+    label { font-size: 11px; color: var(--muted); display: grid; gap: 4px; }
+    input {
+      width: 100%;
+      padding: 9px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #070a0d;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+    }
+    .row { display: flex; gap: 8px; }
+    button {
+      flex: 1;
+      padding: 10px;
+      border-radius: 8px;
+      border: 0;
+      font-family: inherit;
+      font-weight: 700;
+      font-size: 12px;
+      cursor: pointer;
+      background: var(--accent);
+      color: #090b0d;
+    }
+    button.sec { background: #1b222b; color: var(--text); }
+    button.stop { background: #dc2626; color: #fff; }
+    .status { font-size: 12px; color: var(--muted); min-height: 18px; word-break: break-word; }
+    .hint { font-size: 11px; color: #6b7280; line-height: 1.4; }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <section class="card">
+      <div class="title">Mint Nav Zero</div>
+      <div class="shell"><canvas id="hudCanvas" width="64" height="128"></canvas></div>
+      <div class="row">
+        <button id="zoomOutBtn" class="sec" type="button">Zoom -</button>
+        <button id="recenterBtn" class="sec" type="button">Recenter</button>
+        <button id="zoomInBtn" class="sec" type="button">Zoom +</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <label>
+        ESP32 Hotspot IP (from OLED)
+        <input id="espUrl" type="text" placeholder="http://10.225.89.92" value="http://10.225.89.92" />
+      </label>
+      <div class="row">
+        <label style="flex:1;">
+          Device ID
+          <input id="deviceIdInput" type="text" value="mint-nav-001A" />
+        </label>
+        <div style="display:flex;align-items:flex-end;">
+          <button id="pingBtn" class="sec" type="button">Pair ID</button>
+        </div>
+      </div>
+      <label>
+        Google Maps Link or lat,lon
+        <input id="destInput" type="text" value="27.6810,85.3340" placeholder="27.6810,85.3340 or Maps URL" />
+      </label>
+      <div class="row">
+        <button id="startBtn" type="button">Start Nav</button>
+        <button id="sendBtn" class="sec" type="button">Send Frame</button>
+      </div>
+      <div id="status" class="status">Ready · 5m countdown · Tuned 64px ribbon</div>
+      <div class="hint">
+        If Brave blocks HTTPS → HTTP: <a id="directStatusLink" href="http://10.225.89.92/status" target="_blank" rel="noopener">open /status directly</a>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const statusEl = document.getElementById("status");
+    const setStatus = (m) => { if (statusEl) statusEl.textContent = m; };
+
+    window.addEventListener("error", (ev) => {
+      setStatus(`JS Error: ${ev.message || "script failed"}`);
+    });
+    window.addEventListener("unhandledrejection", (ev) => {
+      setStatus(`Async Error: ${ev.reason?.message || ev.reason || "rejected"}`);
+    });
+
+    const W = 64, H = 128;
+    const canvas = document.getElementById("hudCanvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+    const espUrlEl = document.getElementById("espUrl");
+    const deviceIdEl = document.getElementById("deviceIdInput");
+    const destEl = document.getElementById("destInput");
+    const pingBtn = document.getElementById("pingBtn");
+    const startBtn = document.getElementById("startBtn");
+    const sendBtn = document.getElementById("sendBtn");
+    const zoomOutBtn = document.getElementById("zoomOutBtn");
+    const zoomInBtn = document.getElementById("zoomInBtn");
+    const recenterBtn = document.getElementById("recenterBtn");
+    const directLinkEl = document.getElementById("directStatusLink");
+
+    try {
+      deviceIdEl.value = localStorage.getItem("mnz_id") || "mint-nav-001A";
+      espUrlEl.value = localStorage.getItem("mnz_host") || "http://10.225.89.92";
+    } catch (_) {}
+
+    let running = false, watchId = null, loopId = null, routeTimerId = null, sse = null;
+    let curPos = null, destPos = null, routePts = [], branchSegs = [], steps = [];
+    let compassHdg = 0, gpsCourse = null, hdgOffset = 0, connected = false;
+    let panX = 0, panY = 0;
+    let zoomStep = 0;
+    try { zoomStep = Number(localStorage.getItem("mnz_zoom") || 0) || 0; } catch (_) {}
+    let lastRouteFetchMs = 0, lastQuantizedDist = null;
+    let nextDistM = 0, maneuverType = "straight", maneuverMod = "";
+
+    const norm = (d) => ((Number(d) % 360) + 360) % 360;
+    const signed = (d) => { const n = norm(d); return n > 180 ? n - 360 : n; };
+    const getDeviceId = () => (deviceIdEl.value.trim() || "mint-nav-001A");
+    const getHost = () => {
+      let v = espUrlEl.value.trim().replace(/\/+$/, "");
+      if (v && !/^https?:\/\//i.test(v)) v = "http://" + v;
+      return v;
+    };
+
+    function syncDirectLink() {
+      const base = getHost();
+      if (base && directLinkEl) directLinkEl.href = `${base}/status`;
+    }
+
+    function haversine(a, b) {
+      const R = 6371000, r = (x) => (x * Math.PI) / 180;
+      const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 +
+        Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lon - a.lon) / 2) ** 2;
+      return 2 * R * Math.asin(Math.sqrt(h));
+    }
+
+    function bearing(a, b) {
+      const r = (x) => (x * Math.PI) / 180, d = (x) => (x * 180) / Math.PI;
+      const y = Math.sin(r(b.lon - a.lon)) * Math.cos(r(b.lat));
+      const x = Math.cos(r(a.lat)) * Math.sin(r(b.lat)) -
+        Math.sin(r(a.lat)) * Math.cos(r(b.lat)) * Math.cos(r(b.lon - a.lon));
+      return norm(d(Math.atan2(y, x)));
+    }
+
+    function offsetLatLon(pt, bearingDeg, distM) {
+      const R = 6371000;
+      const br = (bearingDeg * Math.PI) / 180;
+      const lat1 = (pt.lat * Math.PI) / 180;
+      const lon1 = (pt.lon * Math.PI) / 180;
+      const lat2 = Math.asin(Math.sin(lat1) * Math.cos(distM / R) + Math.cos(lat1) * Math.sin(distM / R) * Math.cos(br));
+      const lon2 = lon1 + Math.atan2(Math.sin(br) * Math.sin(distM / R) * Math.cos(lat1), Math.cos(distM / R) - Math.sin(lat1) * Math.sin(lat2));
+      return { lat: (lat2 * 180) / Math.PI, lon: (lon2 * 180) / Math.PI };
+    }
+
+    function parseDest(v) {
+      const s = (v || "").trim();
+      if (!s) return null;
+      let m = s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
+      if (m) return { lat: Number(m[1]), lon: Number(m[2]) };
+      m = s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)|[?&](?:q|query|destination)=(-?\d+\.\d+)[,+%20]+(-?\d+\.\d+)|(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
+      if (!m) return null;
+      const lat = Number(m[1] || m[3] || m[5]);
+      const lon = Number(m[2] || m[4] || m[6]);
+      return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null;
+    }
+
+    function activeHeading() {
+      const base = (gpsCourse !== null) ? gpsCourse : compassHdg;
+      return norm(base + hdgOffset);
+    }
+
+    function stepTurnAngle() {
+      const mod = (maneuverMod || "").toLowerCase();
+      const typ = (maneuverType || "").toLowerCase();
+      if (typ === "arrive") return 0;
+      if (mod.includes("uturn")) return 180;
+      if (mod.includes("sharp left")) return -135;
+      if (mod.includes("left")) return -90;
+      if (mod.includes("slight left")) return -45;
+      if (mod.includes("sharp right")) return 135;
+      if (mod.includes("right")) return 90;
+      if (mod.includes("slight right")) return 45;
+      if (curPos && destPos) return signed(bearing(curPos, destPos) - activeHeading());
+      return 0;
+    }
+
+    function updateStepProgress() {
+      if (!curPos || !destPos) return;
+      if (steps.length > 0) {
+        while (steps.length > 1) {
+          const loc = steps[0].maneuver?.location;
+          if (!loc) break;
+          if (haversine(curPos, { lat: loc[1], lon: loc[0] }) < 15) steps.shift();
+          else break;
+        }
+        const curStep = steps[0];
+        const nextStep = steps[1] || curStep;
+        const loc = nextStep.maneuver?.location;
+        nextDistM = loc
+          ? haversine(curPos, { lat: loc[1], lon: loc[0] })
+          : (curStep.distance || haversine(curPos, destPos));
+        maneuverType = nextStep.maneuver?.type || "turn";
+        maneuverMod = nextStep.maneuver?.modifier || "";
+      } else {
+        nextDistM = haversine(curPos, destPos);
+        maneuverType = "straight";
+        maneuverMod = "";
+      }
+    }
+
+    function buildBranchesFromSteps(legSteps) {
+      const segs = [];
+      for (const st of legSteps || []) {
+        const loc = st.maneuver?.location;
+        if (!Array.isArray(loc) || loc.length < 2) continue;
+        const origin = { lat: loc[1], lon: loc[0] };
+        const brIn = typeof st.maneuver?.bearing_before === "number" ? st.maneuver.bearing_before : 0;
+        const brOut = typeof st.maneuver?.bearing_after === "number" ? st.maneuver.bearing_after : 90;
+        for (const b of [norm(brIn + 90), norm(brIn - 90)]) {
+          if (Math.abs(signed(b - brOut)) < 22 || Math.abs(signed(b - brIn)) < 22) continue;
+          segs.push([origin, offsetLatLon(origin, b, 55)]);
+        }
+      }
+      return segs.slice(0, 10);
+    }
+
+    function nearestRouteBearing() {
+      if (!curPos || routePts.length < 2) return null;
+      let bestIdx = 0, bestDist = Infinity;
+      for (let i = 0; i < routePts.length; i++) {
+        const d = haversine(curPos, routePts[i]);
+        if (d < bestDist) { bestDist = d; bestIdx = i; }
+      }
+      const nextPt = routePts[Math.min(routePts.length - 1, bestIdx + 2)];
+      return bearing(curPos, nextPt);
+    }
+
+    function snapAnchorToRoute() {
+      if (!curPos || routePts.length < 2) return;
+      let bestIdx = 0, bestDist = Infinity;
+      for (let i = 0; i < routePts.length; i++) {
+        const d = haversine(curPos, routePts[i]);
+        if (d < bestDist) { bestDist = d; bestIdx = i; }
+      }
+      if (bestDist > 40) curPos = { ...routePts[bestIdx] };
+    }
+
+    async function fetchRoute(force = false) {
+      if (!curPos || !destPos) return;
+      const now = Date.now();
+      if (!force && now - lastRouteFetchMs < 8000) return;
+      lastRouteFetchMs = now;
+      routePts = [curPos, destPos];
+      const baseBr = bearing(curPos, destPos);
+      branchSegs = [
+        [curPos, offsetLatLon(curPos, norm(baseBr + 90), 48)],
+        [curPos, offsetLatLon(curPos, norm(baseBr - 90), 48)]
+      ];
+      updateStepProgress();
+      try {
+        const url = `https://router.project-osrm.org/route/v1/driving/${curPos.lon},${curPos.lat};${destPos.lon},${destPos.lat}?overview=full&geometries=geojson&steps=true`;
+        const res = await fetch(url);
+        if (!res.ok) return;
+        const j = await res.json();
+        const r = j.routes?.[0];
+        if (!r) return;
+        routePts = r.geometry.coordinates.map(([lon, lat]) => ({ lat, lon }));
+        steps = (r.legs?.[0]?.steps || []).slice();
+        const parsedBranches = buildBranchesFromSteps(steps);
+        if (parsedBranches.length) branchSegs = parsedBranches;
+        updateStepProgress();
+      } catch (_) {}
+    }
+
+    function drawTurnArrow(cx, cy, angleDeg) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate((angleDeg * Math.PI) / 180);
+      ctx.strokeStyle = "#000";
+      ctx.lineWidth = 2.8;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      if (Math.abs(angleDeg) > 150) {
+        ctx.arc(0, 1, 5.5, Math.PI, 0, false);
+        ctx.lineTo(5.5, 8);
+        ctx.moveTo(-5.5, 1); ctx.lineTo(-9, -3.5);
+        ctx.moveTo(-5.5, 1); ctx.lineTo(-2, -3.5);
+      } else {
+        ctx.moveTo(0, 8); ctx.lineTo(0, -7.5);
+        ctx.moveTo(-6, -1.5); ctx.lineTo(0, -7.5); ctx.lineTo(6, -1.5);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function projectPt(pt, origin, cosLat, rad, scale, cx, cy) {
+      const dx = (pt.lon - origin.lon) * 111320 * cosLat;
+      const dy = -(pt.lat - origin.lat) * 110540;
+      const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
+      const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
+      return [cx + rx * scale + panX, cy + ry * scale + panY];
+    }
+
+    function tracePolyline(pts, origin, cosLat, rad, scale, cx, cy) {
+      ctx.beginPath();
+      pts.forEach((p, idx) => {
+        const [sx, sy] = projectPt(p, origin, cosLat, rad, scale, cx, cy);
+        if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      });
+    }
+
+    function renderHud() {
+      try {
+        updateStepProgress();
+        const hdg = activeHeading();
+
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, W, H);
+
+        const qDist = (curPos && destPos) ? Math.max(0, Math.round(nextDistM / 5) * 5) : null;
+        const distText = qDist === null ? "--"
+          : (qDist >= 1000 ? `${(qDist / 1000).toFixed(1)}k` : `${qDist}m`);
+
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, W, 22);
+        drawTurnArrow(12, 11, stepTurnAngle());
+        ctx.fillStyle = "#000";
+        ctx.font = "bold 12px monospace";
+        ctx.fillText(distText, 24, 15);
+
+        const mapTop = 23, mapBot = 116;
+        const cx = W / 2, cy = 92;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, mapTop, W, mapBot - mapTop);
+        ctx.clip();
+
+        if (curPos) {
+          const cosLat = Math.cos((curPos.lat * Math.PI) / 180);
+          const rad = (-hdg * Math.PI) / 180;
+          const scale = 0.14 * Math.pow(1.45, zoomStep);
+
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+
+          // 1. Outlined side-road branches (tuned for 64px OLED)
           if (branchSegs.length) {
             ctx.strokeStyle = "#fff";
             ctx.lineWidth = 3.2;
@@ -21,7 +408,7 @@
             ctx.stroke();
           }
 
-          // 2. Main destination ribbon: outer casing -> dark seam -> filled white core
+          // 2. Main destination ribbon: tuned outer casing -> dark seam -> filled white core
           if (routePts.length > 1) {
             ctx.strokeStyle = "#fff";
             ctx.lineWidth = 6.8;
@@ -48,9 +435,273 @@
           ctx.setLineDash([]);
         }
 
-        // 3. Chevron cutout + cased arrow matching sketch separation
+        // 3. Tuned chevron cutout + cased arrow
         const rcx = cx + panX, rcy = cy + panY;
         ctx.fillStyle = "#000";
         ctx.beginPath();
         ctx.arc(rcx, rcy + 1, 10.5, 0, Math.PI * 2);
         ctx.fill();
+
+        ctx.strokeStyle = "#fff";
+        ctx.fillStyle = "#fff";
+        ctx.lineWidth = 2.0;
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(rcx, rcy - 10.5);
+        ctx.lineTo(rcx + 9.5, rcy + 8.5);
+        ctx.lineTo(rcx, rcy + 3.2);
+        ctx.lineTo(rcx - 9.5, rcy + 8.5);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 117, W, 11);
+        ctx.fillStyle = "#000";
+        ctx.font = "bold 8px monospace";
+        const clock = new Date().toTimeString().slice(0, 5);
+        ctx.fillText(connected ? "TX" : "NO", 2, 125);
+        ctx.fillText(`Z${zoomStep >= 0 ? "+" : ""}${zoomStep}`, 18, 125);
+        ctx.fillText(clock, 38, 125);
+      } catch (e) {
+        setStatus(`Render error: ${e.message || e}`);
+      }
+    }
+
+    function packFrame() {
+      const data = ctx.getImageData(0, 0, W, H).data;
+      const out = new Uint8Array((W * H) / 8);
+      for (let page = 0; page < H / 8; page++) {
+        for (let x = 0; x < W; x++) {
+          let b = 0;
+          for (let bit = 0; bit < 8; bit++) {
+            const i = ((page * 8 + bit) * W + x) * 4;
+            if ((data[i] + data[i + 1] + data[i + 2]) / 3 >= 96) b |= (1 << bit);
+          }
+          out[page * W + x] = b;
+        }
+      }
+      return out;
+    }
+
+    function toBase64(bytes) {
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
+    }
+
+    async function pushFrame(forceStatus = false) {
+      const base = getHost();
+      if (!base) return;
+      const id = getDeviceId();
+      try {
+        const r = await fetch(`${base}/frame?id=${encodeURIComponent(id)}`, {
+          method: "POST",
+          mode: "cors",
+          headers: { "Content-Type": "text/plain;charset=UTF-8" },
+          body: toBase64(packFrame())
+        });
+        connected = r.ok;
+        if (!r.ok && forceStatus) {
+          const txt = await r.text().catch(() => "");
+          setStatus(`ESP rejected (${r.status}): ${txt}`);
+        }
+      } catch (e) {
+        connected = false;
+        if (forceStatus) {
+          const mixed = location.protocol === "https:" && base.startsWith("http://");
+          setStatus(
+            mixed
+              ? "Blocked by browser (HTTPS -> HTTP local IP). Allow local network/Shields or open /status."
+              : `Send failed: ${e.message || "unreachable"}`
+          );
+        }
+      }
+    }
+
+    function setZoom(next) {
+      zoomStep = Math.max(-3, Math.min(3, next));
+      try { localStorage.setItem("mnz_zoom", String(zoomStep)); } catch (_) {}
+      renderHud();
+      pushFrame(false);
+      setStatus(`Zoom Z${zoomStep >= 0 ? "+" : ""}${zoomStep}`);
+    }
+
+    async function recenterMap() {
+      panX = 0;
+      panY = 0;
+      lastQuantizedDist = null;
+      destPos = parseDest(destEl.value) || destPos;
+
+      if (navigator.geolocation) {
+        await new Promise((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            (p) => {
+              curPos = { lat: p.coords.latitude, lon: p.coords.longitude };
+              if (typeof p.coords.heading === "number" && !Number.isNaN(p.coords.heading) && (p.coords.speed || 0) > 1.2) {
+                gpsCourse = norm(p.coords.heading);
+              }
+              resolve();
+            },
+            () => resolve(),
+            { enableHighAccuracy: true, maximumAge: 0, timeout: 4000 }
+          );
+        });
+      }
+
+      await fetchRoute(true);
+      snapAnchorToRoute();
+
+      const targetBr = nearestRouteBearing() ?? (curPos && destPos ? bearing(curPos, destPos) : null);
+      if (targetBr !== null) {
+        const base = (gpsCourse !== null) ? gpsCourse : compassHdg;
+        hdgOffset = signed(targetBr - base);
+      } else {
+        hdgOffset = 0;
+      }
+
+      renderHud();
+      await pushFrame(true);
+      setStatus("Arrow aligned to route & recentered.");
+    }
+
+    function connectSse() {
+      if (sse) { sse.close(); sse = null; }
+      const base = getHost();
+      if (!base || typeof EventSource === "undefined") return;
+      try {
+        sse = new EventSource(`${base}/events?id=${encodeURIComponent(getDeviceId())}`);
+        sse.addEventListener("knob_zoom", (ev) => {
+          const z = Number(ev.data);
+          if (Number.isFinite(z)) setZoom(z);
+        });
+        sse.addEventListener("knob_recenter", () => recenterMap());
+        sse.addEventListener("knob_double", () => { fetchRoute(true); });
+      } catch (_) {}
+    }
+
+    function onOrient(e) {
+      if (typeof e.webkitCompassHeading === "number") compassHdg = norm(e.webkitCompassHeading);
+      else if (typeof e.alpha === "number") compassHdg = norm(360 - e.alpha);
+      renderHud();
+    }
+
+    async function pairDevice() {
+      const base = getHost();
+      const id = getDeviceId();
+      if (!base) return setStatus("Enter ESP32 IP first.");
+      try { localStorage.setItem("mnz_host", base); localStorage.setItem("mnz_id", id); } catch (_) {}
+      syncDirectLink();
+      try {
+        const r = await fetch(`${base}/status?id=${encodeURIComponent(id)}`, { mode: "cors", cache: "no-store" });
+        const j = await r.json();
+        if (j.deviceId && j.deviceId !== id) {
+          connected = false;
+          setStatus(`ID mismatch: OLED is ${j.deviceId}`);
+          return;
+        }
+        if (typeof j.zoom === "number") {
+          zoomStep = Math.max(-3, Math.min(3, j.zoom));
+          try { localStorage.setItem("mnz_zoom", String(zoomStep)); } catch (_) {}
+        }
+        connected = true;
+        connectSse();
+        renderHud();
+        await pushFrame(true);
+        setStatus(`Paired ${j.deviceId} @ ${j.ip}`);
+      } catch (e) {
+        connected = false;
+        const mixed = location.protocol === "https:" && base.startsWith("http://");
+        setStatus(
+          mixed
+            ? "Pair blocked (HTTPS -> HTTP local IP). Check Brave Shields / Local Network."
+            : `Pair failed: ${e.message || "unreachable"}`
+        );
+      }
+    }
+
+    async function startNav() {
+      destPos = parseDest(destEl.value);
+      if (!destPos) {
+        setStatus("Could not read lat,lon from link/input (expand short maps.app.goo.gl links first).");
+        return;
+      }
+      try { localStorage.setItem("mnz_host", getHost()); localStorage.setItem("mnz_id", getDeviceId()); } catch (_) {}
+      syncDirectLink();
+
+      if (typeof DeviceOrientationEvent?.requestPermission === "function") {
+        await DeviceOrientationEvent.requestPermission().catch(() => {});
+      }
+      window.addEventListener("deviceorientation", onOrient, true);
+      connectSse();
+
+      if (navigator.geolocation) {
+        watchId = navigator.geolocation.watchPosition((p) => {
+          curPos = { lat: p.coords.latitude, lon: p.coords.longitude };
+          if (typeof p.coords.heading === "number" && !Number.isNaN(p.coords.heading) && (p.coords.speed || 0) > 1.2) {
+            gpsCourse = norm(p.coords.heading);
+          }
+          fetchRoute(false);
+          const q = Math.round(haversine(curPos, destPos) / 5) * 5;
+          if (q !== lastQuantizedDist) {
+            lastQuantizedDist = q;
+            renderHud();
+            pushFrame(false);
+          }
+        }, (e) => {
+          setStatus(`GPS: ${e.message} (previewing destination)`);
+          renderHud();
+          pushFrame(true);
+        }, { enableHighAccuracy: true, maximumAge: 500 });
+      } else {
+        setStatus("Geolocation unavailable (previewing destination).");
+      }
+
+      if (routeTimerId !== null) clearInterval(routeTimerId);
+      if (loopId !== null) clearInterval(loopId);
+      routeTimerId = setInterval(() => { if (running && curPos && destPos) fetchRoute(true); }, 12000);
+      loopId = setInterval(() => { renderHud(); pushFrame(false); }, 450);
+
+      running = true;
+      startBtn.textContent = "Stop Nav";
+      startBtn.classList.add("stop");
+      renderHud();
+      pushFrame(true);
+      setStatus(`Nav active -> ${destPos.lat.toFixed(4)},${destPos.lon.toFixed(4)}`);
+    }
+
+    function stopNav() {
+      if (watchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(watchId);
+      if (loopId !== null) clearInterval(loopId);
+      if (routeTimerId !== null) clearInterval(routeTimerId);
+      watchId = loopId = routeTimerId = null;
+      if (sse) { sse.close(); sse = null; }
+      window.removeEventListener("deviceorientation", onOrient, true);
+      running = false;
+      startBtn.textContent = "Start Nav";
+      startBtn.classList.remove("stop");
+      renderHud();
+      pushFrame(false);
+      setStatus("Nav stopped.");
+    }
+
+    zoomOutBtn.onclick = () => setZoom(zoomStep - 1);
+    zoomInBtn.onclick = () => setZoom(zoomStep + 1);
+    recenterBtn.onclick = recenterMap;
+    pingBtn.onclick = pairDevice;
+    espUrlEl.onchange = () => { try { localStorage.setItem("mnz_host", getHost()); } catch (_) {} syncDirectLink(); };
+    deviceIdEl.onchange = () => { try { localStorage.setItem("mnz_id", getDeviceId()); } catch (_) {} connectSse(); };
+    startBtn.onclick = () => (running ? stopNav() : startNav());
+    sendBtn.onclick = async () => {
+      destPos = parseDest(destEl.value) || destPos;
+      renderHud();
+      await pushFrame(true);
+      if (connected) setStatus(`Sent frame to ${getDeviceId()}`);
+    };
+
+    syncDirectLink();
+    renderHud();
+  </script>
+</body>
+</html>
