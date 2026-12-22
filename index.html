@@ -3,270 +3,123 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Mint Nav Zero · Navigation Console</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<title>Mint Nav Zero</title>
 <style>
-:root{color-scheme:dark;--bg:#080d13;--panel:#101923;--panel2:#0c141d;--line:#223140;--text:#edf4fa;--muted:#91a2b4;--accent:#22d3ee;--orange:#fb923c;--green:#4ade80;--red:#fb7185}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}
-button,input{font:inherit}button{border:0;border-radius:10px;padding:10px 14px;background:var(--accent);color:#041117;font-weight:750;cursor:pointer}button.secondary{background:#1b2a38;color:var(--text);border:1px solid #2b4052}button.danger{background:var(--red);color:#21050a}button:disabled{opacity:.45;cursor:not-allowed}
-.app{max-width:1440px;margin:auto;padding:18px;display:grid;gap:14px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px}.brand{display:flex;align-items:center;gap:12px}.logo{width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,#22d3ee,#0e7490);display:grid;place-items:center;color:#00151c;font-size:22px;font-weight:900}.brand h1{font-size:18px;margin:0}.brand p{margin:2px 0 0;color:var(--muted);font-size:12px}.pill{border:1px solid var(--line);border-radius:99px;padding:7px 11px;color:var(--muted);font-size:12px}.pill.online{color:var(--green);border-color:#1c5b42}
-.layout{display:grid;grid-template-columns:minmax(0,1fr) 350px;gap:14px;align-items:start}.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}.map-panel{position:relative;min-height:650px}.map-head{position:absolute;z-index:500;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;gap:10px}.map-head>*{pointer-events:auto}.map-label{background:#0b141deF;border:1px solid #2a3b4c;border-radius:12px;padding:9px 12px;box-shadow:0 5px 20px #0005}.map-label strong{display:block;font-size:12px}.map-label span{color:var(--muted);font-size:11px}.map-actions{display:flex;gap:6px}.map-actions button{padding:9px 11px;background:#0b141deF;color:var(--text);border:1px solid #2a3b4c}
-#map{height:650px;width:100%;background:#18232d}.sidebar{display:grid;gap:12px}.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px}.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:#c6d5e2;margin:0 0 12px}.fields{display:grid;gap:9px}.field{display:grid;gap:5px;color:var(--muted);font-size:11px}.field input{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:10px;color:var(--text);outline:none}.field input:focus{border-color:var(--accent)}.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.actions{display:flex;gap:8px}.actions>*{flex:1}.status{font-size:12px;color:var(--muted);min-height:18px;margin-top:9px;overflow-wrap:anywhere}
-.nav-banner{display:grid;grid-template-columns:56px 1fr auto;align-items:center;gap:12px;background:linear-gradient(135deg,#0e3440,#10232d);border:1px solid #1c5361;border-radius:15px;padding:13px}.turn-icon{height:52px;width:52px;border-radius:13px;background:var(--accent);color:#03212a;display:grid;place-items:center;font-size:28px;font-weight:900}.turn-copy small{display:block;color:#9bdbe5;font-size:11px;text-transform:uppercase;letter-spacing:.08em}.turn-copy strong{font-size:17px}.turn-copy span{display:block;color:#c1d6dc;font-size:12px}.turn-distance{text-align:right}.turn-distance strong{font-size:22px;display:block;font-variant-numeric:tabular-nums}.turn-distance span{font-size:11px;color:#9bdbe5}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}.stat{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:10px}.stat span{display:block;color:var(--muted);font-size:10px;text-transform:uppercase}.stat strong{font-size:16px;font-variant-numeric:tabular-nums}
-.route-list{display:grid;gap:7px}.route-choice{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:10px;border-radius:11px}.route-choice.active{border-color:var(--accent);background:#102a34}.route-choice b{display:block;font-size:12px}.route-choice small{color:var(--muted);font-size:11px}.route-choice em{font-style:normal;color:var(--accent);font-size:12px;white-space:nowrap}
-.steps{max-height:310px;overflow:auto;display:grid;gap:5px}.step{display:grid;grid-template-columns:30px 1fr auto;align-items:center;gap:9px;padding:9px;border-radius:10px;background:var(--panel2);border:1px solid transparent}.step.current{border-color:#1c7180;background:#102a34}.step .num{width:28px;height:28px;border-radius:9px;background:#1c2b39;display:grid;place-items:center;color:var(--accent);font-weight:800}.step strong{font-size:12px;display:block}.step small{font-size:10px;color:var(--muted)}.step em{font-size:11px;color:var(--muted);font-style:normal}
-.hud-wrap{display:flex;align-items:center;gap:13px}.hud-shell{width:72px;height:144px;background:#000;border:2px solid #3a4a59;border-radius:13px;padding:4px;flex:none}.hud-shell canvas{width:100%;height:100%;image-rendering:pixelated}.hud-info{font-size:12px;color:var(--muted)}.hud-info strong{display:block;color:var(--text);font-size:13px;margin-bottom:4px}
-.leaflet-control-attribution{font-size:9px!important}.leaflet-container{font-family:inherit}.leaflet-control-zoom a{background:#101923!important;color:#edf4fa!important;border-color:#314252!important}.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#101923;color:var(--text)}
-@media(max-width:980px){.layout{grid-template-columns:1fr}.map-panel{min-height:480px}#map{height:480px}.sidebar{grid-template-columns:1fr 1fr}.sidebar .wide{grid-column:1/-1}}
-@media(max-width:620px){.app{padding:9px}.top{align-items:flex-start}.pill{display:none}.sidebar{grid-template-columns:1fr}.sidebar .wide{grid-column:auto}.map-panel{min-height:430px}#map{height:430px}.map-head{top:8px;left:8px;right:8px}.map-actions button{padding:8px}.map-label{max-width:55%}.nav-banner{grid-template-columns:46px 1fr auto;padding:10px}.turn-icon{height:44px;width:44px}.turn-copy strong{font-size:14px}.turn-distance strong{font-size:18px}}
+:root{--bg:#050709;--panel:#0e1318;--accent:#f97316;--text:#f3f4f6;--muted:#9ca3af;--border:#232b34}
+*{box-sizing:border-box}body{margin:0;padding:12px;background:var(--bg);color:var(--text);font-family:ui-monospace,Consolas,monospace}
+.app{max-width:460px;margin:auto;display:grid;gap:10px}.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:12px;display:grid;gap:9px}
+.title{font-weight:700;font-size:14px}.shell{width:204px;aspect-ratio:64/128;margin:auto;background:#000;border:2px solid #2c3540;border-radius:16px;padding:6px}
+canvas{width:100%;height:100%;image-rendering:pixelated;background:#000}.row{display:flex;gap:8px}label{font-size:11px;color:var(--muted);display:grid;gap:4px;flex:1}
+input{width:100%;padding:9px;border-radius:8px;border:1px solid var(--border);background:#070a0d;color:var(--text);font:13px inherit}
+button{flex:1;padding:10px;border:0;border-radius:8px;background:var(--accent);color:#090b0d;font-weight:700;cursor:pointer}
+button.sec{background:#1b222b;color:var(--text)}button.stop{background:#dc2626;color:white}
+.status{font-size:12px;color:var(--muted);min-height:18px;overflow-wrap:anywhere}.hint{font-size:11px;line-height:1.45;color:#9ca3af}
 </style>
 </head>
 <body>
 <main class="app">
-  <header class="top">
-    <div class="brand"><div class="logo">M</div><div><h1>Mint Nav Zero</h1><p>Live road navigation · ESP32 HUD console</p></div></div>
-    <div id="connectionPill" class="pill">● ESP32 not paired</div>
-  </header>
-
-  <section class="nav-banner">
-    <div class="turn-icon" id="turnIcon">↑</div>
-    <div class="turn-copy"><small>Next manoeuvre</small><strong id="nextInstruction">Enter a destination to begin</strong><span id="nextRoad">Your route instructions will appear here</span></div>
-    <div class="turn-distance"><strong id="nextDistance">--</strong><span>TO TURN</span></div>
-  </section>
-
-  <div class="layout">
-    <section class="panel map-panel">
-      <div class="map-head">
-        <div class="map-label"><strong id="mapTitle">Full road map</strong><span id="mapSubtitle">All mapped roads · destination route highlighted</span></div>
-        <div class="map-actions"><button id="locateBtn" title="Locate me">◎</button><button id="recenterBtn" title="Fit route">⌖</button><button id="zoomOutBtn" title="Zoom out">−</button><button id="zoomInBtn" title="Zoom in">+</button></div>
-      </div>
-      <div id="map"></div>
-    </section>
-
-    <aside class="sidebar">
-      <section class="card">
-        <h2>Destination & device</h2>
-        <div class="fields">
-          <label class="field">Destination · coordinates or Google Maps URL<input id="destInput" value="27.6810,85.3340" placeholder="27.6810,85.3340 or Maps URL"></label>
-          <div class="two">
-            <label class="field">ESP32 hotspot IP<input id="espUrl" value="http://10.225.89.92" placeholder="http://192.168.4.1"></label>
-            <label class="field">Device ID<input id="deviceIdInput" value="mint-nav-001A"></label>
-          </div>
-          <div class="actions"><button id="startBtn">Start navigation</button><button id="pairBtn" class="secondary">Pair ESP32</button></div>
-          <div class="actions"><button id="sendBtn" class="secondary">Send HUD frame</button><button id="stopBtn" class="danger" disabled>Stop</button></div>
-          <div id="status" class="status">Ready. Allow location access and enter a destination.</div>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2>Journey overview</h2>
-        <div class="stats">
-          <div class="stat"><span>Remaining</span><strong id="totalDistance">--</strong></div>
-          <div class="stat"><span>ETA</span><strong id="totalTime">--</strong></div>
-          <div class="stat"><span>Arrival</span><strong id="arrivalTime">--</strong></div>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2>Available routes</h2>
-        <div id="routeChoices" class="route-list"><div class="status">Routes will appear after GPS is acquired.</div></div>
-      </section>
-
-      <section class="card wide">
-        <h2>Turn-by-turn directions</h2>
-        <div id="steps" class="steps"><div class="status">Start navigation to load detailed directions.</div></div>
-      </section>
-
-      <section class="card">
-        <h2>OLED preview · 64 × 128</h2>
-        <div class="hud-wrap"><div class="hud-shell"><canvas id="hudCanvas" width="64" height="128"></canvas></div><div class="hud-info"><strong>ESP32 monochrome display</strong>Route arrow, distance to next turn and connection status are mirrored to your device.</div></div>
-      </section>
-    </aside>
-  </div>
+<section class="card">
+<div class="title">MINT NAV ZERO · OLED PREVIEW</div>
+<div class="shell"><canvas id="hudCanvas" width="64" height="128"></canvas></div>
+<div class="row">
+<button id="zoomOutBtn" class="sec">Zoom −</button>
+<button id="recenterBtn" class="sec">Recenter</button>
+<button id="zoomInBtn" class="sec">Zoom +</button>
+</div>
+<div class="hint">Z0 is approximately a 200 m vertical view. Turn the rotary encoder to zoom; press it to recenter.</div>
+</section>
+<section class="card">
+<label>ESP32 hotspot IP<input id="espUrl" value="http://10.225.89.92" placeholder="http://192.168.4.1"></label>
+<div class="row">
+<label>Device ID<input id="deviceIdInput" value="mint-nav-001A"></label>
+<button id="pingBtn" class="sec" style="align-self:end">Pair</button>
+</div>
+<label>Destination (latitude,longitude or Google Maps URL)<input id="destInput" value="27.6810,85.3340" placeholder="27.6810,85.3340"></label>
+<div class="row"><button id="startBtn">Start navigation</button><button id="sendBtn" class="sec">Send frame</button></div>
+<div id="status" class="status">Ready · waiting for GPS</div>
+<div class="hint">Road geometry is requested from OpenStreetMap Overpass and the route from OSRM. Internet access is required on the browser device. OSM road data may take a few seconds to load.</div>
+</section>
 </main>
-
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-(() => {
 "use strict";
-const $ = id => document.getElementById(id);
-const status = msg => $("status").textContent = msg;
-const norm = d => ((Number(d)%360)+360)%360;
-const haversine = (a,b) => {const r=x=>x*Math.PI/180,R=6371000,h=Math.sin(r(b.lat-a.lat)/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(r(b.lon-a.lon)/2)**2;return 2*R*Math.asin(Math.sqrt(h));};
-const fmtDist = m => m>=1000 ? (m/1000).toFixed(1)+" km" : Math.round(m/10)*10+" m";
-const fmtTime = sec => {let m=Math.round(sec/60);return m>=60?`${Math.floor(m/60)}h ${m%60}m`:`${m} min`;};
-const getHost=()=>{let v=$("espUrl").value.trim().replace(/\/+$/,"");if(v&&!/^https?:\/\//i.test(v))v="http://"+v;return v;};
-const getId=()=>$("deviceIdInput").value.trim()||"mint-nav-001A";
-let map,curPos=null,destPos=null,watchId=null,loopId=null,routeTimer=null,sse=null,routes=[],activeRoute=0,steps=[],connected=false,running=false;
-let routeLayers=[],currentMarker=null,destMarker=null,accuracyCircle=null,compassHeading=0,gpsCourse=null,lastFetch=0;
-const W=64,H=128,canvas=$("hudCanvas"),ctx=canvas.getContext("2d");
-let zoomStep=0;
-let nearbyRoads=[], lastRoadFetch=0, lastRoadAnchor=null, roadFetchBusy=false, currentStepIndex=0;
-
-function parseDest(v){const s=(v||"").trim();if(!s)return null;let m=s.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/);if(m)return{lat:+m[1],lon:+m[2]};m=s.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/)||s.match(/[?&](?:q|query|destination)=(-?\d+(?:\.\d+)?)[,+%20]+(-?\d+(?:\.\d+)?)/)||s.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);if(!m)return null;return{lat:+m[1],lon:+m[2]};}
-function initMap(){
- map=L.map("map",{zoomControl:false}).setView([27.7172,85.3240],14);
- L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
- L.control.scale({metric:true,imperial:false}).addTo(map);
-}
-function activeSteps(){return routes[activeRoute]?.legs?.[0]?.steps||[];}
-function drawRoutes(){
- routeLayers.forEach(l=>map.removeLayer(l));routeLayers=[];
- routes.forEach((r,i)=>{
-  const coords=r.geometry.coordinates.map(([lon,lat])=>[lat,lon]);
-  const selected=i===activeRoute;
-  const casing=L.polyline(coords,{color:"#07131d",weight:selected?11:7,opacity:selected?.95:.65,lineCap:"round",lineJoin:"round"}).addTo(map);
-  const line=L.polyline(coords,{color:selected?"#22d3ee":"#91a3b5",weight:selected?6:3,opacity:selected?1:.7,dashArray:selected?null:"7 8",lineCap:"round"}).addTo(map);
-  if(selected){const glow=L.polyline(coords,{color:"#67e8f9",weight:2,opacity:.55}).addTo(map);routeLayers.push(casing,line,glow);}else routeLayers.push(casing,line);
-  line.on("click",()=>selectRoute(i));
- });
- if(destMarker)map.removeLayer(destMarker);
- if(destPos)destMarker=L.marker([destPos.lat,destPos.lon]).addTo(map).bindPopup("Destination");
- if(currentMarker&&curPos)currentMarker.setLatLng([curPos.lat,curPos.lon]);
- if(curPos&&!currentMarker)currentMarker=L.circleMarker([curPos.lat,curPos.lon],{radius:8,color:"#fff",weight:3,fillColor:"#0ea5e9",fillOpacity:1}).addTo(map).bindPopup("Your location");
-}
-function fitRoute(){if(routes[activeRoute]){const c=routes[activeRoute].geometry.coordinates.map(([lon,lat])=>[lat,lon]);map.fitBounds(c,{padding:[55,55]});}else if(curPos)map.setView([curPos.lat,curPos.lon],16);}
-function stepText(s){const m=s.maneuver||{},type=m.type||"",mod=m.modifier||"";if(type==="arrive")return"Arrive at destination";if(type==="depart")return"Head "+(mod||"straight");if(type==="roundabout"||type==="rotary")return`At the roundabout, take exit ${m.exit||""}`.trim();if(type==="turn"||type==="end of road"||type==="fork"||type==="merge"||type==="on ramp"||type==="off ramp")return`${type==="fork"?"Keep": "Turn"} ${mod||"ahead"}`;if(type==="continue"||type==="new name"||type==="notification")return mod?`Continue ${mod}`:"Continue straight";if(type==="use lane")return"Follow the indicated lane";if(type==="roundabout turn")return`Take exit ${m.exit||""}`;return mod?`${type.replaceAll("_"," ")} ${mod}`:type.replaceAll("_"," ")||"Continue";}
-function roadName(s){return s.name||s.ref||s.destinations||s.exits||"Unnamed road";}
-function updateInstruction(){
- const st=activeSteps();if(!st.length)return;
- let idx=0,best=Infinity;
- st.forEach((s,i)=>{const loc=s.maneuver?.location;if(loc){const d=haversine(curPos,{lat:loc[1],lon:loc[0]});if(d<best){best=d;idx=i;}}});
- // Advance once the current manoeuvre has been passed closely.
- if(best<22&&idx<st.length-1)idx++;
- currentStepIndex=idx;
- const s=st[idx],loc=s.maneuver?.location;
- const dist=loc?haversine(curPos,{lat:loc[1],lon:loc[0]}):s.distance||0;
- $("nextInstruction").textContent=stepText(s);
- $("nextRoad").textContent=roadName(s);
- $("nextDistance").textContent=fmtDist(dist);
- $("turnIcon").textContent=arrowFor(s.maneuver?.modifier,s.maneuver?.type);
- $("steps").innerHTML=st.map((x,i)=>`<div class="step ${i===idx?"current":""}"><div class="num">${i+1}</div><div><strong>${escapeHtml(stepText(x))}</strong><small>${escapeHtml(roadName(x))}</small></div><em>${fmtDist(x.distance||0)}</em></div>`).join("");
-}
-function arrowFor(mod="",type=""){mod=(mod||"").toLowerCase();if(type==="arrive")return"◎";if(mod.includes("uturn"))return"↶";if(mod.includes("left"))return"↰";if(mod.includes("right"))return"↱";return"↑";}
-function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-async function fetchRoute(force=false){
- if(!curPos||!destPos)return;if(!force&&Date.now()-lastFetch<9000)return;lastFetch=Date.now();
- const url=`https://router.project-osrm.org/route/v1/driving/${curPos.lon},${curPos.lat};${destPos.lon},${destPos.lat}?overview=full&geometries=geojson&steps=true&alternatives=true`;
- try{const res=await fetch(url);if(!res.ok)throw Error("Routing service returned "+res.status);const j=await res.json();if(j.code!=="Ok"||!j.routes?.length)throw Error("No driving route found");routes=j.routes;activeRoute=Math.min(activeRoute,routes.length-1);drawRoutes();renderRouteChoices();renderSummary();updateInstruction();if(force)fitRoute();status(`Route updated · ${routes.length} route option(s) found.`);}
- catch(e){status("Route lookup failed: "+e.message);}
-}
-function renderRouteChoices(){
- $("routeChoices").innerHTML=routes.map((r,i)=>`<button class="route-choice ${i===activeRoute?"active":""}" data-route="${i}"><span><b>${i===0?"Recommended":`Alternative ${i}`}</b><small>${fmtDist(r.distance)} · ${fmtTime(r.duration)}</small></span><em>${i===activeRoute?"Selected":"Select route"}</em></button>`).join("");
- $("routeChoices").querySelectorAll("[data-route]").forEach(b=>b.onclick=()=>selectRoute(+b.dataset.route));
-}
-function selectRoute(i){activeRoute=i;drawRoutes();renderRouteChoices();renderSummary();updateInstruction();fitRoute();}
-function renderSummary(){const r=routes[activeRoute];if(!r)return;$("totalDistance").textContent=fmtDist(r.distance);$("totalTime").textContent=fmtTime(r.duration);$("arrivalTime").textContent=new Date(Date.now()+r.duration*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});}
-function locate(){
- if(!navigator.geolocation)return status("This browser does not support GPS location.");
- navigator.geolocation.getCurrentPosition(p=>{curPos={lat:p.coords.latitude,lon:p.coords.longitude};if(currentMarker)currentMarker.setLatLng([curPos.lat,curPos.lon]);else currentMarker=L.circleMarker([curPos.lat,curPos.lon],{radius:8,color:"#fff",weight:3,fillColor:"#0ea5e9",fillOpacity:1}).addTo(map);map.setView([curPos.lat,curPos.lon],17);fetchRoute(true);fetchNearbyRoads(true);},e=>status("Location error: "+e.message),{enableHighAccuracy:true,timeout:12000,maximumAge:0});
-}
-function onPosition(p){curPos={lat:p.coords.latitude,lon:p.coords.longitude};if(typeof p.coords.heading==="number"&&!Number.isNaN(p.coords.heading)&&(p.coords.speed||0)>.8)gpsCourse=norm(p.coords.heading);if(currentMarker)currentMarker.setLatLng([curPos.lat,curPos.lon]);else currentMarker=L.circleMarker([curPos.lat,curPos.lon],{radius:8,color:"#fff",weight:3,fillColor:"#0ea5e9",fillOpacity:1}).addTo(map);if(accuracyCircle)accuracyCircle.setLatLng([curPos.lat,curPos.lon]).setRadius(p.coords.accuracy);else accuracyCircle=L.circle([curPos.lat,curPos.lon],{radius:p.coords.accuracy,color:"#38bdf8",weight:1,fillOpacity:.06}).addTo(map);if(!routes.length||Date.now()-lastFetch>10000)fetchRoute(true);fetchNearbyRoads(false);updateInstruction();renderHud();pushFrame(false);if(running&&$("followToggle")?.checked!==false)map.panTo([curPos.lat,curPos.lon],{animate:true,duration:.4});}
-async function startNav(){
- destPos=parseDest($("destInput").value);if(!destPos)return status("Destination not recognised. Enter latitude,longitude or a full Google Maps URL.");
- if(!navigator.geolocation)return status("GPS location is not available in this browser.");
- if(watchId!==null)navigator.geolocation.clearWatch(watchId);
- running=true;$("startBtn").disabled=true;$("stopBtn").disabled=false;
- status("Requesting GPS location…");
- watchId=navigator.geolocation.watchPosition(onPosition,e=>status("GPS error: "+e.message),{enableHighAccuracy:true,maximumAge:1000,timeout:15000});
- if(typeof DeviceOrientationEvent!=="undefined"&&typeof DeviceOrientationEvent.requestPermission==="function"){try{await DeviceOrientationEvent.requestPermission();}catch(e){}}
- window.addEventListener("deviceorientation",onOrient,true);
- if(routeTimer)clearInterval(routeTimer);routeTimer=setInterval(()=>fetchRoute(true),30000);
- if(loopId)clearInterval(loopId);loopId=setInterval(()=>{renderHud();pushFrame(false);},700);
- if(destMarker)map.removeLayer(destMarker);destMarker=L.marker([destPos.lat,destPos.lon]).addTo(map).bindPopup("Destination");
- status("Navigation started · loading surrounding OpenStreetMap roads for OLED.");
-}
-function stopNav(){running=false;if(watchId!==null)navigator.geolocation.clearWatch(watchId);watchId=null;if(routeTimer)clearInterval(routeTimer);if(loopId)clearInterval(loopId);routeTimer=loopId=null;window.removeEventListener("deviceorientation",onOrient,true);$("startBtn").disabled=false;$("stopBtn").disabled=true;status("Navigation stopped.");}
-function onOrient(e){if(typeof e.webkitCompassHeading==="number")compassHeading=norm(e.webkitCompassHeading);else if(typeof e.alpha==="number")compassHeading=norm(360-e.alpha);renderHud();}
-// Download real OpenStreetMap road geometries around the live GPS position.
-// These are independent of the route geometry, so side streets and junctions
-// appear on the OLED as well as the highlighted destination route.
-async function fetchNearbyRoads(force=false){
- if(!curPos||roadFetchBusy)return;
- const moved=lastRoadAnchor?haversine(curPos,lastRoadAnchor):Infinity;
- if(!force&&Date.now()-lastRoadFetch<45000&&moved<120)return;
- roadFetchBusy=true;lastRoadFetch=Date.now();lastRoadAnchor={...curPos};
- const latPad=0.0065,lonPad=0.0065/Math.max(.25,Math.cos(curPos.lat*Math.PI/180));
- const south=curPos.lat-latPad,west=curPos.lon-lonPad,north=curPos.lat+latPad,east=curPos.lon+lonPad;
- const query=`[out:json][timeout:18];(way["highway"](${south},${west},${north},${east}););out geom;`;
- try{
-  const res=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"},body:"data="+encodeURIComponent(query)});
-  if(!res.ok)throw Error("Overpass HTTP "+res.status);
+const W=64,H=128,canvas=document.getElementById("hudCanvas"),ctx=canvas.getContext("2d",{willReadFrequently:true});
+const $=id=>document.getElementById(id),statusEl=$("status");
+const setStatus=s=>statusEl.textContent=s;
+const destEl=$("destInput"),hostEl=$("espUrl"),idEl=$("deviceIdInput");
+let running=false,watchId=null,loopId=null,routeTimer=null,sse=null;
+let curPos=null,destPos=null,routePts=[],steps=[],roads=[];
+let gpsCourse=null,compassHeading=0,headingOffset=0,zoomStep=0,connected=false;
+let lastRoadFetch=0,lastRoadCenter=null,lastRouteFetch=0,panX=0,panY=0;
+let nextDist=0,maneuverType="straight",maneuverMod="";
+try{hostEl.value=localStorage.getItem("mnz_host")||hostEl.value;idEl.value=localStorage.getItem("mnz_id")||idEl.value;zoomStep=Number(localStorage.getItem("mnz_zoom")||0)}catch(e){}
+const norm=d=>(d%360+360)%360,signed=d=>{let n=norm(d);return n>180?n-360:n};
+const host=()=>{let s=hostEl.value.trim().replace(/\/+$/,"");if(s&&!/^https?:\/\//i.test(s))s="http://"+s;return s};
+const deviceId=()=>idEl.value.trim()||"mint-nav-001A";
+function haversine(a,b){const r=x=>x*Math.PI/180,R=6371000,h=Math.sin(r(b.lat-a.lat)/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(r(b.lon-a.lon)/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+function bearing(a,b){const r=x=>x*Math.PI/180,d=x=>x*180/Math.PI,y=Math.sin(r(b.lon-a.lon))*Math.cos(r(b.lat)),x=Math.cos(r(a.lat))*Math.sin(r(b.lat))-Math.sin(r(a.lat))*Math.cos(r(b.lat))*Math.cos(r(b.lon-a.lon));return norm(d(Math.atan2(y,x)))}
+function parseDest(s){s=(s||"").trim();let m=s.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/);if(!m)m=s.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);if(!m)m=s.match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);if(!m)return null;let lat=Number(m[1]),lon=Number(m[2]);return Math.abs(lat)<=90&&Math.abs(lon)<=180?{lat,lon}:null}
+function heading(){return norm((gpsCourse!==null?gpsCourse:compassHeading)+headingOffset)}
+function turnAngle(){let m=(maneuverMod||"").toLowerCase(),t=(maneuverType||"").toLowerCase();if(t==="arrive")return 0;if(m.includes("uturn"))return 180;if(m.includes("sharp left"))return -135;if(m.includes("left"))return -90;if(m.includes("slight left"))return -45;if(m.includes("sharp right"))return 135;if(m.includes("right"))return 90;if(m.includes("slight right"))return 45;return 0}
+function updateStep(){if(!curPos||!destPos)return;if(steps.length){while(steps.length>1){let loc=steps[0].maneuver?.location;if(!loc||haversine(curPos,{lat:loc[1],lon:loc[0]})>=15)break;steps.shift()}let s=steps[0],n=steps[1]||s,loc=n.maneuver?.location;nextDist=loc?haversine(curPos,{lat:loc[1],lon:loc[0]}):(s.distance||haversine(curPos,destPos));maneuverType=n.maneuver?.type||"turn";maneuverMod=n.maneuver?.modifier||""}else{nextDist=haversine(curPos,destPos);maneuverType="straight";maneuverMod=""}}
+async function fetchRoute(force=false){if(!curPos||!destPos)return;if(!force&&Date.now()-lastRouteFetch<7000)return;lastRouteFetch=Date.now();try{let u=`https://router.project-osrm.org/route/v1/driving/${curPos.lon},${curPos.lat};${destPos.lon},${destPos.lat}?overview=full&geometries=geojson&steps=true`;let r=await fetch(u);if(!r.ok)throw Error("OSRM "+r.status);let j=await r.json(),route=j.routes?.[0];if(!route)throw Error("No route found");routePts=route.geometry.coordinates.map(([lon,lat])=>({lat,lon}));steps=(route.legs?.[0]?.steps||[]).slice();updateStep();render();}catch(e){setStatus("Route error: "+e.message)}}
+function roadClass(tags){let h=tags?.highway||"";if(["motorway","trunk","primary"].includes(h))return 3;if(["secondary","tertiary"].includes(h))return 2;if(["residential","unclassified","living_street"].includes(h))return 1;return 0}
+async function fetchRoads(force=false){
+ if(!curPos)return;if(!force&&lastRoadCenter&&Date.now()-lastRoadFetch<60000&&haversine(curPos,lastRoadCenter)<180)return;
+ lastRoadFetch=Date.now();lastRoadCenter={...curPos};setStatus("Loading nearby OpenStreetMap roads…");
+ const q=`[out:json][timeout:20];way(around:450,${curPos.lat},${curPos.lon})["highway"];out geom;`;
+ const endpoints=["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter"];
+ let err;
+ for(const endpoint of endpoints){try{
+  const res=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"},body:"data="+encodeURIComponent(q)});
+  if(!res.ok)throw Error("Overpass "+res.status);
   const data=await res.json();
-  nearbyRoads=(data.elements||[]).filter(e=>e.type==="way"&&Array.isArray(e.geometry)&&e.geometry.length>1).map(e=>({type:e.tags?.highway||"road",name:e.tags?.name||e.tags?.ref||"",pts:e.geometry.map(p=>({lat:p.lat,lon:p.lon}))}));
-  renderHud();pushFrame(false);
- }catch(e){console.warn("Nearby road map unavailable",e);}
- finally{roadFetchBusy=false;}
+  roads=(data.elements||[]).filter(e=>e.type==="way"&&e.geometry?.length>1).map(e=>({cls:roadClass(e.tags),pts:e.geometry.map(p=>({lat:p.lat,lon:p.lon}))})).filter(x=>x.cls>=0);
+  render();setStatus(`OpenStreetMap roads loaded: ${roads.length} ways`);return;
+ }catch(e){err=e}}
+ setStatus("Road map unavailable: "+(err?.message||"network error"));
 }
-function hudProjection(pt,heading,scale){
- const latScale=111320*Math.cos(curPos.lat*Math.PI/180),dx=(pt.lon-curPos.lon)*latScale,dy=-(pt.lat-curPos.lat)*110540;
- const a=(-heading)*Math.PI/180,rx=dx*Math.cos(a)-dy*Math.sin(a),ry=dx*Math.sin(a)+dy*Math.cos(a);
- return [32+rx*scale,70+ry*scale];
-}
-function roadPriority(type){if(["motorway","trunk","primary"].includes(type))return 3;if(["secondary","tertiary"].includes(type))return 2;if(["residential","unclassified","living_street"].includes(type))return 1;return 0;}
-function renderHud(){
- ctx.fillStyle="#000";ctx.fillRect(0,0,W,H);
- const st=activeSteps(),step=st[currentStepIndex]||st[0],man=step?.maneuver||{};
- const turn=arrowFor(man.modifier,man.type);
- const heading=(gpsCourse!==null?gpsCourse:compassHeading)||0;
- const scale=.095*Math.pow(1.32,zoomStep);
- // Top instruction strip: next manoeuvre and distance to it.
- ctx.fillStyle="#fff";ctx.fillRect(0,0,W,20);ctx.fillStyle="#000";
- ctx.font="bold 13px monospace";ctx.fillText(turn,3,15);
- const turnLoc=man.location?{lat:man.location[1],lon:man.location[0]}:null;
- const turnDist=curPos&&turnLoc?haversine(curPos,turnLoc):null;
- const dText=turnDist===null?"--":turnDist>=1000?(turnDist/1000).toFixed(1)+"k":Math.round(turnDist)+"m";
- ctx.font="bold 10px monospace";ctx.fillText(dText,24,14);
- // Map viewport. Every OSM road is drawn first, with road class represented
- // by width/pattern; the selected route is then drawn above the road network.
- ctx.save();ctx.beginPath();ctx.rect(0,21,64,95);ctx.clip();
+function project(p,origin,scale,hdg,cx,cy){const rad=hdg*Math.PI/180,cos=Math.cos(origin.lat*Math.PI/180);const east=(p.lon-origin.lon)*111320*cos,north=(p.lat-origin.lat)*110540;const sx=east*Math.cos(rad)-north*Math.sin(rad),sy=-(east*Math.sin(rad)+north*Math.cos(rad));return[cx+sx*scale+panX,cy+sy*scale+panY]}
+function strokeRoad(road,scale,hdg,cx,cy){ctx.beginPath();road.pts.forEach((p,i)=>{let [x,y]=project(p,curPos,scale,hdg,cx,cy);if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y)});ctx.stroke()}
+function drawArrow(x,y,angle){ctx.save();ctx.translate(x,y);ctx.rotate(angle*Math.PI/180);ctx.fillStyle="#fff";ctx.strokeStyle="#fff";ctx.lineWidth=1.2;ctx.beginPath();ctx.moveTo(0,-9);ctx.lineTo(7,7);ctx.lineTo(0,4);ctx.lineTo(-7,7);ctx.closePath();ctx.fill();ctx.restore()}
+function render(){
+ updateStep();ctx.fillStyle="#000";ctx.fillRect(0,0,W,H);
+ ctx.fillStyle="#fff";ctx.fillRect(0,0,W,22);ctx.fillStyle="#000";
+ ctx.font="bold 11px monospace";let d=nextDist>=1000?(nextDist/1000).toFixed(1)+"k":Math.round(nextDist/5)*5+"m";
+ ctx.fillText(d,25,15);ctx.font="bold 8px monospace";ctx.fillText(maneuverMod?maneuverMod.toUpperCase().slice(0,7):"ROUTE",2,8);
+ ctx.save();ctx.beginPath();ctx.rect(0,23,64,93);ctx.clip();
+ const cx=32,cy=88,scale=.46*Math.pow(1.45,zoomStep),hdg=heading();
  if(curPos){
-  const roadOrder=[...nearbyRoads].sort((a,b)=>roadPriority(a.type)-roadPriority(b.type));
-  for(const road of roadOrder){
-   const priority=roadPriority(road.type);if(road.pts.length<2)continue;
-   ctx.beginPath();let started=false;
-   for(const pt of road.pts){const [x,y]=hudProjection(pt,heading,scale);if(x<-8||x>72||y<14||y>122){started=false;continue;}if(!started){ctx.moveTo(x,y);started=true;}else ctx.lineTo(x,y);}
-   ctx.strokeStyle="#fff";ctx.lineWidth=priority===3?1.8:priority===2?1.25:priority===1?.85:.65;
-   ctx.globalAlpha=priority===3?1:priority===2?.82:priority===1?.62:.42;
-   if(priority===0)ctx.setLineDash([2,2]);else if(priority===1)ctx.setLineDash([5,2]);else ctx.setLineDash([]);
-   ctx.lineCap="round";ctx.lineJoin="round";ctx.stroke();
-  }
-  ctx.setLineDash([]);ctx.globalAlpha=1;
-  // Destination route: a bright, thick continuous line over all surrounding roads.
-  const route=routes[activeRoute]?.geometry?.coordinates||[];
-  if(route.length>1){
-   ctx.beginPath();let started=false;
-   for(const [lon,lat] of route){const [x,y]=hudProjection({lat,lon},heading,scale);if(x<-12||x>76||y<12||y>124){started=false;continue;}if(!started){ctx.moveTo(x,y);started=true;}else ctx.lineTo(x,y);}
-   ctx.strokeStyle="#fff";ctx.lineWidth=3.5;ctx.setLineDash([]);ctx.lineCap="round";ctx.lineJoin="round";ctx.stroke();
-   // A dotted centre seam distinguishes the chosen path from nearby roads.
-   ctx.strokeStyle="#000";ctx.lineWidth=.8;ctx.setLineDash([1,2]);ctx.stroke();ctx.setLineDash([]);
-  }
-  // Upcoming turn location marker.
-  if(turnLoc){const [tx,ty]=hudProjection(turnLoc,heading,scale);if(tx>=2&&tx<=62&&ty>=23&&ty<=113){ctx.beginPath();ctx.arc(tx,ty,3.2,0,Math.PI*2);ctx.strokeStyle="#fff";ctx.lineWidth=1.2;ctx.stroke();}}
-  // Current position marker fixed at the centre of the map.
-  ctx.fillStyle="#fff";ctx.beginPath();ctx.moveTo(32,61);ctx.lineTo(25,78);ctx.lineTo(32,74);ctx.lineTo(39,78);ctx.closePath();ctx.fill();
-  ctx.strokeStyle="#000";ctx.lineWidth=1;ctx.stroke();
- }else{
-  ctx.fillStyle="#fff";ctx.font="7px monospace";ctx.fillText("WAITING FOR GPS",2,65);
+  // Draw real OSM road network: major roads first, local streets afterwards.
+  const styles=[{w:0.8,c:"#777"},{w:1.1,c:"#aaa"},{w:1.6,c:"#fff"},{w:2.1,c:"#fff"}];
+  for(let cls=0;cls<=3;cls++){ctx.strokeStyle=styles[cls].c;ctx.lineWidth=styles[cls].w;ctx.lineCap="round";ctx.lineJoin="round";for(const road of roads)if(road.cls===cls)strokeRoad(road,scale,hdg,cx,cy)}
+  // Route is rendered over the road network.
+  if(routePts.length>1){ctx.beginPath();routePts.forEach((p,i)=>{let [x,y]=project(p,curPos,scale,hdg,cx,cy);if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y)});ctx.strokeStyle="#000";ctx.lineWidth=4.5;ctx.stroke();ctx.strokeStyle="#fff";ctx.lineWidth=2.1;ctx.stroke()}
+  if(destPos){let [dx,dy]=project(destPos,curPos,scale,hdg,cx,cy);if(dx>=0&&dx<64&&dy>=23&&dy<116){ctx.strokeStyle="#fff";ctx.lineWidth=1;ctx.strokeRect(dx-2,dy-2,4,4)}}
  }
+ drawArrow(32+panX,88+panY,0);
  ctx.restore();
- // Bottom strip reports current road name and link status.
- ctx.fillStyle="#fff";ctx.fillRect(0,117,64,11);ctx.fillStyle="#000";ctx.font="bold 7px monospace";
- const road=(step?.name||step?.ref||"ROAD MAP").toUpperCase();ctx.fillText(road.slice(0,10),2,125);
- if(connected){ctx.fillRect(53,120,3,3);ctx.fillRect(58,118,3,5);}else{ctx.fillRect(55,119,5,5);}
+ ctx.fillStyle="#fff";ctx.fillRect(0,117,64,11);ctx.fillStyle="#000";ctx.font="bold 8px monospace";
+ ctx.fillText(connected?"TX":"NO",2,125);ctx.fillText("Z"+(zoomStep>=0?"+":"")+zoomStep,19,125);ctx.fillText(new Date().toTimeString().slice(0,5),39,125);
 }
-function packFrame(){const d=ctx.getImageData(0,0,W,H).data,out=new Uint8Array(W*H/8);for(let page=0;page<H/8;page++)for(let x=0;x<W;x++){let b=0;for(let bit=0;bit<8;bit++){let i=((page*8+bit)*W+x)*4;if((d[i]+d[i+1]+d[i+2])/3>=96)b|=1<<bit;}out[page*W+x]=b;}return out;}
-function toBase64(bytes){let bin="";for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);return btoa(bin);}
-async function pushFrame(show=false){const base=getHost();if(!base)return;try{const r=await fetch(`${base}/frame?id=${encodeURIComponent(getId())}`,{method:"POST",mode:"cors",headers:{"Content-Type":"text/plain;charset=UTF-8"},body:toBase64(packFrame())});connected=r.ok;updateConnection();if(!r.ok&&show)status("ESP32 rejected frame · HTTP "+r.status);}catch(e){connected=false;updateConnection();if(show)status("ESP32 send failed: "+e.message);}}
-function updateConnection(){$("connectionPill").textContent=connected?"● ESP32 connected":"● ESP32 not paired";$("connectionPill").classList.toggle("online",connected);}
-async function pairDevice(){const base=getHost();if(!base)return status("Enter the ESP32 IP address first.");try{const r=await fetch(`${base}/status?id=${encodeURIComponent(getId())}`,{mode:"cors",cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);const j=await r.json();if(j.deviceId&&j.deviceId!==getId())return status("Device ID mismatch. OLED reports "+j.deviceId);connected=true;updateConnection();if(sse)sse.close();try{sse=new EventSource(`${base}/events?id=${encodeURIComponent(getId())}`);sse.addEventListener("knob_zoom",e=>{const z=+e.data;if(Number.isFinite(z))map.setZoom(Math.max(3,Math.min(19,map.getZoom()+(z>zoomStep?1:-1))));zoomStep=z;});sse.addEventListener("knob_recenter",fitRoute);sse.addEventListener("knob_double",()=>fetchRoute(true));}catch(e){}renderHud();await pushFrame(true);status(`Paired with ${j.deviceId||getId()} · ${j.ip||base}`);}catch(e){connected=false;updateConnection();status("Pair failed: "+e.message+" · If this page is HTTPS, browser local-network restrictions may block HTTP.");}}
-function zoom(delta){map.setZoom(map.getZoom()+delta);}
-$("startBtn").onclick=startNav;$("stopBtn").onclick=stopNav;$("pairBtn").onclick=pairDevice;$("sendBtn").onclick=()=>pushFrame(true);$("locateBtn").onclick=locate;$("recenterBtn").onclick=fitRoute;$("zoomInBtn").onclick=()=>zoom(1);$("zoomOutBtn").onclick=()=>zoom(-1);
-$("destInput").addEventListener("change",()=>{const d=parseDest($("destInput").value);if(d){destPos=d;if(destMarker)destMarker.setLatLng([d.lat,d.lon]);else destMarker=L.marker([d.lat,d.lon]).addTo(map);map.setView([d.lat,d.lon],15);}});
-$("espUrl").addEventListener("change",()=>{if(sse)sse.close();connected=false;updateConnection();});
-initMap();renderHud();updateConnection();
-})();
+function packFrame(){const a=ctx.getImageData(0,0,W,H).data,out=new Uint8Array(W*H/8);for(let page=0;page<H/8;page++)for(let x=0;x<W;x++){let b=0;for(let bit=0;bit<8;bit++){let i=((page*8+bit)*W+x)*4;if((a[i]+a[i+1]+a[i+2])/3>=96)b|=1<<bit}out[page*W+x]=b}return out}
+function base64(bytes){let s="";for(let i=0;i<bytes.length;i++)s+=String.fromCharCode(bytes[i]);return btoa(s)}
+async function pushFrame(show=false){try{let r=await fetch(`${host()}/frame?id=${encodeURIComponent(deviceId())}`,{method:"POST",mode:"cors",headers:{"Content-Type":"text/plain;charset=UTF-8"},body:base64(packFrame())});connected=r.ok;if(!r.ok&&show)setStatus("ESP32 frame error: HTTP "+r.status)}catch(e){connected=false;if(show)setStatus("ESP32 connection failed: "+e.message)}}
+function setZoom(z){zoomStep=Math.max(-3,Math.min(3,Math.round(z)));try{localStorage.setItem("mnz_zoom",String(zoomStep))}catch(e){}render();pushFrame();setStatus(`Zoom Z${zoomStep>=0?"+":""}${zoomStep}`)}
+async function recenter(){panX=panY=0;if(navigator.geolocation){try{let p=await new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(ok,no,{enableHighAccuracy:true,maximumAge:0,timeout:6000}));curPos={lat:p.coords.latitude,lon:p.coords.longitude};if(p.coords.heading!=null&&p.coords.speed>1.2)gpsCourse=norm(p.coords.heading)}catch(e){}}await fetchRoute(true);await fetchRoads(true);let target=nearestRouteBearing();if(target!==null)headingOffset=signed(target-(gpsCourse!==null?gpsCourse:compassHeading));render();await pushFrame(true);setStatus("Recentered · pointer aligned to route")}
+function nearestRouteBearing(){if(!curPos||routePts.length<2)return destPos?bearing(curPos,destPos):null;let best=Infinity,index=0;routePts.forEach((p,i)=>{let d=haversine(curPos,p);if(d<best){best=d;index=i}});return bearing(curPos,routePts[Math.min(routePts.length-1,index+2)])}
+function connectSSE(){if(sse)sse.close();try{sse=new EventSource(`${host()}/events?id=${encodeURIComponent(deviceId())}`);sse.addEventListener("knob_zoom",e=>{let z=Number(e.data);if(Number.isFinite(z))setZoom(z)});sse.addEventListener("knob_recenter",()=>recenter());sse.addEventListener("knob_double",()=>{fetchRoute(true);fetchRoads(true)})}catch(e){setStatus("Could not connect encoder event stream")}}
+function orientation(e){if(typeof e.webkitCompassHeading==="number")compassHeading=norm(e.webkitCompassHeading);else if(typeof e.alpha==="number")compassHeading=norm(360-e.alpha);render()}
+async function pair(){try{let r=await fetch(`${host()}/status?id=${encodeURIComponent(deviceId())}`,{mode:"cors",cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);let j=await r.json();if(j.deviceId&&j.deviceId!==deviceId())throw Error("Device ID mismatch: "+j.deviceId);connected=true;if(Number.isFinite(j.zoom))zoomStep=Math.max(-3,Math.min(3,j.zoom));connectSSE();render();await pushFrame(true);setStatus("Paired with "+(j.deviceId||deviceId()))}catch(e){setStatus("Pair failed: "+e.message)}}
+async function start(){destPos=parseDest(destEl.value);if(!destPos){setStatus("Enter destination as latitude,longitude or a supported Google Maps URL");return}try{localStorage.setItem("mnz_host",host());localStorage.setItem("mnz_id",deviceId())}catch(e){}
+ if(typeof DeviceOrientationEvent!=="undefined"&&typeof DeviceOrientationEvent.requestPermission==="function"){try{await DeviceOrientationEvent.requestPermission()}catch(e){}}
+ window.addEventListener("deviceorientation",orientation,true);connectSSE();
+ if(navigator.geolocation){watchId=navigator.geolocation.watchPosition(p=>{curPos={lat:p.coords.latitude,lon:p.coords.longitude};if(p.coords.heading!=null&&p.coords.speed>1.2)gpsCourse=norm(p.coords.heading);fetchRoute();fetchRoads();render();pushFrame()},e=>setStatus("GPS error: "+e.message),{enableHighAccuracy:true,maximumAge:500,timeout:15000})}
+ running=true;$("startBtn").textContent="Stop navigation";$("startBtn").classList.add("stop");
+ await recenter();loopId=setInterval(()=>{render();pushFrame()},500);routeTimer=setInterval(()=>{fetchRoute(true);fetchRoads()},30000);setStatus("Navigation active")}
+function stop(){if(watchId!==null)navigator.geolocation.clearWatch(watchId);clearInterval(loopId);clearInterval(routeTimer);if(sse)sse.close();window.removeEventListener("deviceorientation",orientation,true);watchId=loopId=routeTimer=sse=null;running=false;$("startBtn").textContent="Start navigation";$("startBtn").classList.remove("stop");setStatus("Navigation stopped")}
+$("zoomOutBtn").onclick=()=>setZoom(zoomStep-1);$("zoomInBtn").onclick=()=>setZoom(zoomStep+1);$("recenterBtn").onclick=recenter;$("pingBtn").onclick=pair;$("startBtn").onclick=()=>running?stop():start();$("sendBtn").onclick=()=>pushFrame(true);
+hostEl.onchange=()=>{try{localStorage.setItem("mnz_host",host())}catch(e){}};idEl.onchange=()=>{try{localStorage.setItem("mnz_id",deviceId())}catch(e){}};
+render();
 </script>
 </body>
 </html>
