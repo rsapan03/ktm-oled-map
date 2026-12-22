@@ -1,264 +1,380 @@
-#include <Arduino.h>
-#include <WiFi.h>
-#include <WebServer.h>
-#include <ESPmDNS.h>
-#include <Preferences.h>
-#include <Wire.h>
-#include <U8g2lib.h>
-
-// -------- Hotspot / Wi-Fi Config --------
-const char* WIFI_SSID   = "YOUR_HOTSPOT_NAME";
-const char* WIFI_PASS   = "YOUR_HOTSPOT_PASSWORD";
-const char* MDNS_NAME   = "esp32";
-const char* DEVICE_NAME = "SCOUT-HUD";
-
-const int I2C_SDA    = 8;
-const int I2C_SCL    = 9;
-const int ENC_SW_PIN = 4;
-
-const int PORTRAIT_W = 64;
-const int PORTRAIT_H = 128;
-const size_t FRAME_BYTES = (PORTRAIT_W * PORTRAIT_H) / 8;
-const bool PORTRAIT_ROTATE_90 = true;
-
-U8G2_SH1106_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0, U8X8_PIN_NONE);
-
-WebServer server(80);
-Preferences prefs;
-WiFiClient sseClient;
-bool sseConnected = false;
-
-uint8_t oledAddr = 0x3C;
-bool oledOk = false;
-uint8_t frameBuf[FRAME_BYTES];
-
-String activeChannel = "CH-01";
-unsigned long lastChannelMs = 0;
-const unsigned long LEASE_MS = 15000;
-
-bool wifiConnecting = false;
-unsigned long wifiConnectStartMs = 0;
-unsigned long lastRetryMs = 0;
-bool mdnsStarted = false;
-bool hudFrameActive = false;
-
-enum KnobEv { EV_NONE, EV_SINGLE, EV_DOUBLE };
-volatile KnobEv pendingEv = EV_NONE;
-bool lastBtn = HIGH, waitingTap = false;
-unsigned long dbMs = 0, tap1Ms = 0;
-
-void sendCors() {
-  server.sendHeader("Access-Control-Allow-Origin", "*");
-  server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  server.sendHeader("Access-Control-Allow-Headers", "Content-Type, X-Hud-Channel");
-  server.sendHeader("Cache-Control", "no-store");
-}
-
-uint8_t scanI2c() {
-  uint8_t firstAddr = 0;
-  for (uint8_t addr = 0x08; addr <= 0x77; addr++) {
-    Wire.beginTransmission(addr);
-    if (Wire.endTransmission(true) == 0) {
-      if (addr == 0x3C || addr == 0x3D) return addr;
-      if (!firstAddr) firstAddr = addr;
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SCOUT HUD</title>
+  <style>
+    :root {
+      --bg: #050709;
+      --panel: #0e1318;
+      --accent: #f97316;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --border: #232b34;
     }
-    delay(1);
-  }
-  return firstAddr;
-}
-
-void drawPortraitPixel(int x, int y, bool on) {
-  if (!on) return;
-  if (PORTRAIT_ROTATE_90) {
-    if (x >= 0 && x < PORTRAIT_W && y >= 0 && y < PORTRAIT_H) {
-      u8g2.drawPixel(y, (PORTRAIT_W - 1) - x);
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: var(--bg);
+      color: var(--text);
+      padding: 12px;
     }
-  } else if (x >= 0 && x < 128 && y >= 0 && y < 64) {
-    u8g2.drawPixel(x, y);
-  }
-}
+    .app { max-width: 420px; margin: 0 auto; display: grid; gap: 10px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      display: grid;
+      gap: 8px;
+    }
+    .shell {
+      margin: 0 auto;
+      width: 192px;
+      aspect-ratio: 64 / 128;
+      background: #020304;
+      border: 2px solid #2c3540;
+      border-radius: 18px;
+      padding: 6px;
+      display: grid;
+    }
+    canvas#hudCanvas { width: 100%; height: 100%; image-rendering: pixelated; background: #000; }
+    label { font-size: 11px; color: var(--muted); display: grid; gap: 4px; }
+    input, select {
+      width: 100%;
+      padding: 9px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #070a0d;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+    }
+    .row { display: flex; gap: 8px; }
+    button {
+      flex: 1;
+      padding: 10px;
+      border-radius: 8px;
+      border: 0;
+      font-family: inherit;
+      font-weight: 700;
+      font-size: 12px;
+      cursor: pointer;
+      background: var(--accent);
+      color: #090b0d;
+    }
+    button.sec { background: #1b222b; color: var(--text); }
+    button.stop { background: #dc2626; color: #fff; }
+    .status { font-size: 12px; color: var(--muted); min-height: 16px; word-break: break-word; }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <section class="card">
+      <div class="shell"><canvas id="hudCanvas" width="64" height="128"></canvas></div>
+    </section>
 
-void drawStatus(const char* l1, const String& l2, const String& l3) {
-  if (!oledOk) return;
-  u8g2.setPowerSave(0);
-  u8g2.clearBuffer();
-  u8g2.setFont(u8g2_font_6x10_tf);
-  u8g2.drawFrame(0, 0, 128, 64);
-  u8g2.drawStr(6, 16, l1);
-  u8g2.drawStr(6, 33, l2.c_str());
-  u8g2.drawStr(6, 50, l3.c_str());
-  u8g2.sendBuffer();
-}
+    <section class="card">
+      <label>
+        ESP32 IP / Host
+        <input id="espUrl" type="url" value="http://esp32.local" />
+      </label>
+      <div class="row">
+        <label style="flex:1;">
+          Channel
+          <select id="channelSelect"></select>
+        </label>
+        <div style="display:flex;align-items:flex-end;">
+          <button id="sendBtn" class="sec" type="button">Send Frame</button>
+        </div>
+      </div>
+      <label>
+        Google Maps Link or lat,lon
+        <input id="destInput" type="text" placeholder="27.6710,85.3240 or Maps URL" />
+      </label>
+      <div class="row">
+        <button id="startBtn" type="button">Start Nav</button>
+        <button id="zeroBtn" class="sec" type="button">Zero Hdg</button>
+      </div>
+      <div id="status" class="status">Ready (path-only mode).</div>
+    </section>
+  </main>
 
-void drawPortraitBuffer(const uint8_t* buf) {
-  if (!oledOk) return;
-  u8g2.setPowerSave(0);
-  u8g2.clearBuffer();
-  for (int page = 0; page < PORTRAIT_H / 8; page++) {
-    for (int x = 0; x < PORTRAIT_W; x++) {
-      uint8_t bits = buf[page * PORTRAIT_W + x];
-      for (int bit = 0; bit < 8; bit++) {
-        if (bits & (1 << bit)) drawPortraitPixel(x, page * 8 + bit, true);
+  <script>
+    const W = 64, H = 128;
+    const canvas = document.getElementById("hudCanvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+    const espUrlEl = document.getElementById("espUrl");
+    const channelEl = document.getElementById("channelSelect");
+    const destEl = document.getElementById("destInput");
+    const startBtn = document.getElementById("startBtn");
+    const zeroBtn = document.getElementById("zeroBtn");
+    const sendBtn = document.getElementById("sendBtn");
+    const statusEl = document.getElementById("status");
+
+    for (let i = 1; i <= 16; i++) {
+      const ch = `CH-${String(i).padStart(2, "0")}`;
+      const o = document.createElement("option");
+      o.value = ch; o.textContent = ch;
+      channelEl.appendChild(o);
+    }
+    channelEl.value = localStorage.getItem("scout_ch") || "CH-01";
+    espUrlEl.value = localStorage.getItem("scout_host") || "http://esp32.local";
+
+    let running = false, watchId = null, loopId = null, sse = null;
+    let curPos = null, destPos = null, routePts = [];
+    let rawHdg = 0, hdgOffset = 0, speedKmh = 0, connected = false;
+    let nextDistM = 0, nextManoeuvre = "STRAIGHT", nextRoad = "Route";
+
+    const norm = (d) => ((d % 360) + 360) % 360;
+    const signed = (d) => { const n = norm(d); return n > 180 ? n - 360 : n; };
+    const setStatus = (m) => { statusEl.textContent = m; };
+    const getHost = () => espUrlEl.value.trim().replace(/\/+$/, "");
+    const getCh = () => channelEl.value;
+
+    function haversine(a, b) {
+      const R = 6371000, r = (x) => (x * Math.PI) / 180;
+      const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 +
+        Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lon - a.lon) / 2) ** 2;
+      return 2 * R * Math.asin(Math.sqrt(h));
+    }
+
+    function bearing(a, b) {
+      const r = (x) => (x * Math.PI) / 180, d = (x) => (x * 180) / Math.PI;
+      const y = Math.sin(r(b.lon - a.lon)) * Math.cos(r(b.lat));
+      const x = Math.cos(r(a.lat)) * Math.sin(r(b.lat)) -
+        Math.sin(r(a.lat)) * Math.cos(r(b.lat)) * Math.cos(r(b.lon - a.lon));
+      return norm(d(Math.atan2(y, x)));
+    }
+
+    function parseDest(v) {
+      const m = (v || "").match(/@(-?\d+\.\d+),(-?\d+\.\d+)|[?&](?:q|query|destination)=(-?\d+\.\d+),(-?\d+\.\d+)|(-?\d+\.\d+),\s*(-?\d+\.\d+)/);
+      if (!m) return null;
+      const lat = Number(m[1] || m[3] || m[5]);
+      const lon = Number(m[2] || m[4] || m[6]);
+      return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null;
+    }
+
+    async function fetchRoute() {
+      if (!curPos || !destPos) return;
+      routePts = [curPos, destPos];
+      nextDistM = haversine(curPos, destPos);
+      nextManoeuvre = "STRAIGHT";
+      nextRoad = "Direct";
+      try {
+        const url = `https://router.project-osrm.org/route/v1/driving/${curPos.lon},${curPos.lat};${destPos.lon},${destPos.lat}?overview=full&geometries=geojson&steps=true`;
+        const res = await fetch(url);
+        if (!res.ok) return;
+        const j = await res.json();
+        const r = j.routes?.[0];
+        if (!r) return;
+        routePts = r.geometry.coordinates.map(([lon, lat]) => ({ lat, lon }));
+        const step = r.legs?.[0]?.steps?.[1] || r.legs?.[0]?.steps?.[0];
+        if (step) {
+          nextDistM = step.distance || nextDistM;
+          nextManoeuvre = (step.maneuver?.modifier || step.maneuver?.type || "STRAIGHT").toUpperCase();
+          nextRoad = step.name || "Route";
+        }
+      } catch (_) {}
+    }
+
+    function drawArrowIcon(cx, cy, turnDeg, size = 7) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate((turnDeg * Math.PI) / 180);
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.moveTo(0, -size);
+      ctx.lineTo(size * 0.7, size * 0.65);
+      ctx.lineTo(0, size * 0.25);
+      ctx.lineTo(-size * 0.7, size * 0.65);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function renderHud() {
+      const hdg = norm(rawHdg + hdgOffset);
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, W, H);
+
+      // Top turn header (SCOUT style)
+      let turnDeg = 0;
+      if (nextManoeuvre.includes("LEFT")) turnDeg = -90;
+      else if (nextManoeuvre.includes("RIGHT")) turnDeg = 90;
+      else if (curPos && destPos) turnDeg = signed(bearing(curPos, destPos) - hdg);
+
+      const distLabel = destPos
+        ? (nextDistM >= 1000 ? `${(nextDistM / 1000).toFixed(1)}k` : `${Math.round(nextDistM)}m`)
+        : "--";
+
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, W, 32);
+      ctx.fillStyle = "#000";
+      drawArrowIcon(12, 16, turnDeg, 7);
+      ctx.save();
+      ctx.fillStyle = "#000";
+      ctx.font = "bold 11px monospace";
+      ctx.fillText(distLabel, 24, 20);
+      ctx.restore();
+
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 24, W, 11);
+      ctx.fillStyle = "#fff";
+      ctx.font = "8px monospace";
+      ctx.fillText(nextRoad.slice(0, 11), 2, 32);
+
+      // Path-only map viewport (no grid, no buildings)
+      const mapTop = 36, mapBot = 108, mapMidY = (mapTop + mapBot) / 2, mapMidX = W / 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, mapTop, W, mapBot - mapTop);
+      ctx.clip();
+
+      if (curPos && routePts.length > 1) {
+        const cosLat = Math.cos((curPos.lat * Math.PI) / 180);
+        const radHdg = (-hdg * Math.PI) / 180;
+        const scale = 0.045; // px per meter
+
+        ctx.strokeStyle = "#fff";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        routePts.forEach((p, i) => {
+          const dx = (p.lon - curPos.lon) * 111320 * cosLat;
+          const dy = -(p.lat - curPos.lat) * 110540;
+          const rx = dx * Math.cos(radHdg) - dy * Math.sin(radHdg);
+          const ry = dx * Math.sin(radHdg) + dy * Math.cos(radHdg);
+          const sx = mapMidX + rx * scale;
+          const sy = mapMidY + ry * scale;
+          if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        });
+        ctx.stroke();
+      }
+
+      // Rider marker
+      ctx.fillStyle = "#000";
+      ctx.beginPath(); ctx.arc(mapMidX, mapMidY, 6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.beginPath(); ctx.arc(mapMidX, mapMidY, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#000";
+      ctx.beginPath();
+      ctx.moveTo(mapMidX, mapMidY - 3);
+      ctx.lineTo(mapMidX + 2.5, mapMidY + 2.2);
+      ctx.lineTo(mapMidX - 2.5, mapMidY + 2.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Bottom status/speed bar
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 109, W, 19);
+      ctx.fillStyle = "#000";
+      ctx.font = "bold 8px monospace";
+      const clock = new Date().toTimeString().slice(0, 5);
+      ctx.fillText(connected ? "OK" : "--", 2, 118);
+      ctx.fillText(clock, 26, 118);
+      ctx.fillText(`${Math.round(speedKmh)}km/h`, 2, 126);
+    }
+
+    function packFrame() {
+      const data = ctx.getImageData(0, 0, W, H).data;
+      const out = new Uint8Array((W * H) / 8);
+      for (let page = 0; page < H / 8; page++) {
+        for (let x = 0; x < W; x++) {
+          let b = 0;
+          for (let bit = 0; bit < 8; bit++) {
+            const i = ((page * 8 + bit) * W + x) * 4;
+            if ((data[i] + data[i + 1] + data[i + 2]) / 3 >= 96) b |= (1 << bit);
+          }
+          out[page * W + x] = b;
+        }
+      }
+      return out;
+    }
+
+    async function pushFrame() {
+      const base = getHost();
+      if (!base) return;
+      const ch = getCh();
+      try {
+        const r = await fetch(`${base}/frame?ch=${encodeURIComponent(ch)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/octet-stream", "X-Hud-Channel": ch },
+          body: packFrame()
+        });
+        connected = r.ok;
+      } catch (_) {
+        connected = false;
       }
     }
-  }
-  u8g2.sendBuffer();
-}
 
-bool initOled() {
-  Wire.end();
-  delay(20);
-  Wire.setTimeOut(50);
-  if (!Wire.begin(I2C_SDA, I2C_SCL, 400000)) return false;
-
-  uint8_t found = scanI2c();
-  oledAddr = found ? found : 0x3C;
-
-  u8g2.setI2CAddress(oledAddr << 1);
-  if (!u8g2.begin()) return false;
-  u8g2.setPowerSave(0);
-  u8g2.setContrast(255);
-  oledOk = true;
-  drawStatus("SCOUT HUD", String("0x") + String(oledAddr, HEX), activeChannel);
-  return true;
-}
-
-String reqChannel() {
-  if (server.hasArg("ch") && server.arg("ch").length()) return server.arg("ch");
-  if (server.hasHeader("X-Hud-Channel")) {
-    String h = server.header("X-Hud-Channel");
-    h.trim();
-    if (h.length()) return h;
-  }
-  return activeChannel;
-}
-
-bool checkChannel(const String& ch) {
-  unsigned long now = millis();
-  if (now - lastChannelMs > LEASE_MS || ch == activeChannel) {
-    activeChannel = ch;
-    lastChannelMs = now;
-    return true;
-  }
-  return false;
-}
-
-void handleOptions() { sendCors(); server.send(204, "text/plain", ""); }
-
-void handleStatus() {
-  sendCors();
-  String ch = reqChannel();
-  if (millis() - lastChannelMs > LEASE_MS) activeChannel = ch;
-  String ip = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : "0.0.0.0";
-  server.send(200, "application/json",
-    "{\"device\":\"" + String(DEVICE_NAME) + "\",\"channel\":\"" + activeChannel + "\",\"ip\":\"" + ip + "\"}");
-}
-
-void handleFrame() {
-  sendCors();
-  String ch = reqChannel();
-  if (!checkChannel(ch)) { server.send(409, "application/json", "{\"error\":\"busy\"}"); return; }
-
-  WiFiClient& client = server.client();
-  size_t len = server.header("Content-Length").toInt();
-  size_t got = 0;
-  unsigned long t0 = millis();
-  if (len == FRAME_BYTES) {
-    while (got < FRAME_BYTES && (millis() - t0) < 1500) {
-      if (client.available()) got += client.readBytes((char*)(frameBuf + got), FRAME_BYTES - got);
-      else delay(1);
+    function connectSse() {
+      if (sse) { sse.close(); sse = null; }
+      const base = getHost();
+      if (!base || typeof EventSource === "undefined") return;
+      try {
+        sse = new EventSource(`${base}/events?ch=${encodeURIComponent(getCh())}`);
+        sse.addEventListener("knob_single", () => { hdgOffset = norm(-rawHdg); renderHud(); });
+        sse.addEventListener("knob_double", () => { fetchRoute(); });
+      } catch (_) {}
     }
-  }
-  if (got != FRAME_BYTES) { server.send(400, "application/json", "{\"error\":\"size\"}"); return; }
-  hudFrameActive = true;
-  drawPortraitBuffer(frameBuf);
-  server.send(200, "application/json", "{\"ok\":true}");
-}
 
-void handleEvents() {
-  String ch = reqChannel();
-  if (!checkChannel(ch)) { sendCors(); server.send(409, "text/plain", "busy"); return; }
-  WiFiClient c = server.client();
-  c.print("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: *\r\n\r\n");
-  c.flush();
-  sseClient = c;
-  sseConnected = true;
-}
-
-void pollKnob() {
-  unsigned long now = millis();
-  bool r = digitalRead(ENC_SW_PIN);
-  if (r != lastBtn && (now - dbMs) > 35) {
-    dbMs = now; lastBtn = r;
-    if (r == LOW) {
-      if (!waitingTap) { waitingTap = true; tap1Ms = now; }
-      else if ((now - tap1Ms) <= 320) { waitingTap = false; pendingEv = EV_DOUBLE; }
+    function onOrient(e) {
+      if (typeof e.webkitCompassHeading === "number") rawHdg = norm(e.webkitCompassHeading);
+      else if (typeof e.alpha === "number") rawHdg = norm(360 - e.alpha);
+      renderHud();
     }
-  }
-  if (waitingTap && (now - tap1Ms) > 320) { waitingTap = false; pendingEv = EV_SINGLE; }
-}
 
-void startWifi() {
-  WiFi.disconnect(true);
-  WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  wifiConnecting = true;
-  wifiConnectStartMs = millis();
-  lastRetryMs = millis();
-  mdnsStarted = false;
-  if (!hudFrameActive) drawStatus("WIFI JOIN", WIFI_SSID, "WAIT...");
-}
+    async function startNav() {
+      destPos = parseDest(destEl.value);
+      if (!destPos) return setStatus("Enter destination coordinates or Maps URL.");
+      localStorage.setItem("scout_host", getHost());
+      localStorage.setItem("scout_ch", getCh());
 
-void setup() {
-  Serial.begin(115200);
-  delay(250);
-  pinMode(ENC_SW_PIN, INPUT_PULLUP);
-  prefs.begin("scout_hud", false);
-  activeChannel = prefs.getString("ch", "CH-01");
-  initOled();
+      if (typeof DeviceOrientationEvent?.requestPermission === "function") {
+        await DeviceOrientationEvent.requestPermission().catch(() => {});
+      }
+      window.addEventListener("deviceorientation", onOrient, true);
+      connectSse();
 
-  const char* keys[] = {"X-Hud-Channel", "Content-Length"};
-  server.collectHeaders(keys, 2);
-  for (auto p : {"/status", "/frame", "/events"}) server.on(p, HTTP_OPTIONS, handleOptions);
-  server.on("/status", HTTP_GET,  handleStatus);
-  server.on("/frame",  HTTP_POST, handleFrame);
-  server.on("/events", HTTP_GET,  handleEvents);
-  server.begin();
+      watchId = navigator.geolocation?.watchPosition((p) => {
+        const first = !curPos;
+        curPos = { lat: p.coords.latitude, lon: p.coords.longitude };
+        if (typeof p.coords.speed === "number" && p.coords.speed >= 0) speedKmh = p.coords.speed * 3.6;
+        if (first) fetchRoute();
+      }, (e) => setStatus(`GPS: ${e.message}`), { enableHighAccuracy: true, maximumAge: 500 });
 
-  startWifi();
-}
+      setInterval(() => { if (running && curPos && destPos) fetchRoute(); }, 12000);
+      loopId = setInterval(() => { renderHud(); pushFrame(); }, 300);
 
-void loop() {
-  pollKnob();
-
-  if (WiFi.status() == WL_CONNECTED) {
-    if (wifiConnecting) {
-      wifiConnecting = false;
-      String ip = WiFi.localIP().toString();
-      if (!mdnsStarted && MDNS.begin(MDNS_NAME)) { MDNS.addService("http", "tcp", 80); mdnsStarted = true; }
-      if (!hudFrameActive) drawStatus("HUD READY", ip, activeChannel);
+      running = true;
+      startBtn.textContent = "Stop Nav";
+      startBtn.classList.add("stop");
+      setStatus(`Nav live on ${getCh()}`);
     }
-  } else {
-    wifiConnecting = true;
-    unsigned long now = millis();
-    if (now - wifiConnectStartMs > 15000 && (now - lastRetryMs) > 10000) {
-      lastRetryMs = now;
-      if (!hudFrameActive) drawStatus("RETRY WIFI", WIFI_SSID, activeChannel);
-      WiFi.begin(WIFI_SSID, WIFI_PASS);
+
+    function stopNav() {
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      if (loopId !== null) clearInterval(loopId);
+      if (sse) { sse.close(); sse = null; }
+      window.removeEventListener("deviceorientation", onOrient, true);
+      running = false;
+      startBtn.textContent = "Start Nav";
+      startBtn.classList.remove("stop");
+      renderHud();
+      pushFrame();
+      setStatus("Nav stopped.");
     }
-  }
 
-  if (pendingEv != EV_NONE) {
-    const char* ev = (pendingEv == EV_DOUBLE) ? "knob_double" : "knob_single";
-    pendingEv = EV_NONE;
-    if (sseConnected && sseClient && sseClient.connected()) {
-      sseClient.print("event: "); sseClient.print(ev); sseClient.print("\ndata: 1\n\n");
-      sseClient.flush();
-    } else sseConnected = false;
-  }
+    startBtn.onclick = () => (running ? stopNav() : startNav());
+    zeroBtn.onclick = () => { hdgOffset = norm(-rawHdg); renderHud(); };
+    sendBtn.onclick = async () => { renderHud(); await pushFrame(); setStatus(connected ? "Frame sent." : "Send failed."); };
+    channelEl.onchange = () => { localStorage.setItem("scout_ch", getCh()); connectSse(); renderHud(); };
 
-  server.handleClient();
-  if (sseConnected && (!sseClient || !sseClient.connected())) sseConnected = false;
-}
+    renderHud();
+  </script>
+</body>
+</html>
